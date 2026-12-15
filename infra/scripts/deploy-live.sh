@@ -71,18 +71,28 @@ docker compose --env-file "${ENV_FILE}" exec -T backend-api npm run migrate || t
 
 # 5. Health Check
 echo "[5/5] Verifying live platform health..."
+ENV_HTTP_PORT="${HTTP_PORT:-}"
+if [ -z "${ENV_HTTP_PORT}" ] && [ -f "${ENV_FILE}" ]; then
+  ENV_HTTP_PORT="$(awk -F= '/^HTTP_PORT=/{val=$2} END{gsub(/["\r ]/, "", val); print val}' "${ENV_FILE}" || true)"
+fi
+ENV_HTTP_PORT="${ENV_HTTP_PORT:-80}"
+PORT_SUFFIX=""
+if [ "${ENV_HTTP_PORT}" != "80" ]; then
+  PORT_SUFFIX=":${ENV_HTTP_PORT}"
+fi
+
 TARGET_SHOW="${SERVER_IP:-${DOMAIN:-$(hostname -I | awk '{print $1}')}}"
 for i in $(seq 1 20); do
-  if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
-    echo "SUCCESS! Platform is live at http://${TARGET_SHOW}/"
-    curl -s http://127.0.0.1/api/health
+  if curl -fsS "http://127.0.0.1:${ENV_HTTP_PORT}/api/health" >/dev/null 2>&1; then
+    echo "SUCCESS! Platform is live at http://${TARGET_SHOW}${PORT_SUFFIX}/"
+    curl -s "http://127.0.0.1:${ENV_HTTP_PORT}/api/health"
     echo ""
     exit 0
   fi
   sleep 2
 done
 
-echo "Warning: Edge proxy did not respond on port 80 within 40s. Container logs:"
+echo "Warning: Edge proxy did not respond on port ${ENV_HTTP_PORT} within 40s. Container logs:"
 docker compose --env-file "${ENV_FILE}" ps -a
 docker compose --env-file "${ENV_FILE}" logs --tail=30 edge-proxy backend-api
 exit 1

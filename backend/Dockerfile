@@ -1,6 +1,6 @@
 FROM node:24-alpine
 
-RUN apk add --no-cache curl postgresql16-client
+RUN apk add --no-cache curl postgresql-client
 
 WORKDIR /app
 
