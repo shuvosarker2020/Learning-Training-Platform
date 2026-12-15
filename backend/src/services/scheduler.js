@@ -49,7 +49,7 @@ export async function runPaymentDueSweep() {
         `Invoice ${pmt.invoice_id} (${pmt.amount}) for ${pmt.course_code} is due on ${pmt.due_date}.`,
         'Just now',
         'payment',
-        1,
+        true,
       ]
     );
 

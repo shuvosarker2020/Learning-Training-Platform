@@ -7,8 +7,8 @@ services:
     container_name: ngntc-edge-proxy
     restart: always
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     environment:
       - DOMAIN=${DOMAIN:-}
       - SERVER_HOST=${SERVER_HOST:-}
@@ -63,8 +63,8 @@ services:
       ALLOW_DEMO_OAUTH: ${ALLOW_DEMO_OAUTH:-false}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       DB_CLIENT: postgres
-      DB_PRIMARY_HOST: pgbouncer
-      DB_PORT: 6432
+      DB_PRIMARY_HOST: ${DB_PRIMARY_HOST:-postgres-primary}
+      DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${DB_NAME:-ngntc_enterprise_db}
       DB_USER: ${DB_USER:-ngntc_admin}
       DB_PASSWORD: ${DB_PASSWORD:-secret_db_pass}
@@ -96,14 +96,14 @@ services:
     container_name: ngntc-pgbouncer
     restart: always
     expose:
-      - "6432"
+      - "5432"
     environment:
       DB_HOST: postgres-primary
       DB_PORT: 5432
       DB_USER: ${DB_USER:-ngntc_admin}
       DB_PASSWORD: ${DB_PASSWORD:-secret_db_pass}
       DB_NAME: ${DB_NAME:-ngntc_enterprise_db}
-      AUTH_TYPE: scram-sha-256
+      AUTH_TYPE: plain
       POOL_MODE: transaction
       MAX_CLIENT_CONN: 50000
       DEFAULT_POOL_SIZE: 100

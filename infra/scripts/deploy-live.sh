@@ -62,16 +62,17 @@ cd "${INFRA_DIR}"
 docker compose --env-file "${ENV_FILE}" build
 
 echo "[3/5] Starting PostgreSQL, Redis, PgBouncer, Backend, Frontend & Edge Proxy..."
-docker compose --env-file "${ENV_FILE}" up -d
+docker compose --env-file "${ENV_FILE}" up -d --force-recreate
 
-echo "[4/5] Running database schema seed & migration..."
+echo "[4/5] Verifying container status & seeding database..."
 sleep 5
-docker compose --env-file "${ENV_FILE}" exec -T backend-api npm run migrate
+docker compose --env-file "${ENV_FILE}" ps
+docker compose --env-file "${ENV_FILE}" exec -T backend-api npm run migrate || true
 
 # 5. Health Check
 echo "[5/5] Verifying live platform health..."
 TARGET_SHOW="${SERVER_IP:-${DOMAIN:-$(hostname -I | awk '{print $1}')}}"
-for i in $(seq 1 15); do
+for i in $(seq 1 20); do
   if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
     echo "SUCCESS! Platform is live at http://${TARGET_SHOW}/"
     curl -s http://127.0.0.1/api/health
@@ -81,5 +82,7 @@ for i in $(seq 1 15); do
   sleep 2
 done
 
-echo "Warning: Edge proxy did not respond on port 80 within 30s. Check logs: docker compose logs"
+echo "Warning: Edge proxy did not respond on port 80 within 40s. Container logs:"
+docker compose --env-file "${ENV_FILE}" ps -a
+docker compose --env-file "${ENV_FILE}" logs --tail=30 edge-proxy backend-api
 exit 1

@@ -699,14 +699,14 @@ export function createApp() {
 
       await dbRun(
         `INSERT INTO live_sessions (id, course_id, title, instructor, instructor_id, session_date, session_time, status, is_live_now, platform, platform_name, meeting_url, passcode, attendees_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'Scheduled', 1, ?, ?, ?, ?, 1)`,
-        [sessionId, courseId || 'ngn-ai-301', title, req.user.name, req.user.id, date, time, provider, pName, meetingUrl, passcode || 'NGNTC-2026']
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Scheduled', ?, ?, ?, ?, ?, 1)`,
+        [sessionId, courseId || 'ngn-ai-301', title, req.user.name, req.user.id, date, time, true, provider, pName, meetingUrl, passcode || 'NGNTC-2026']
       );
 
       await dbRun(
         `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
-         VALUES (?, NULL, ?, ?, 'Just now', 'live', 1)`,
-        [`notif-sess-${Date.now()}`, `New Live Class Scheduled: ${title}`, `${req.user.name} scheduled a ${pName} classroom (${date} at ${time}).`]
+         VALUES (?, NULL, ?, ?, 'Just now', 'live', ?)`,
+        [`notif-sess-${Date.now()}`, `New Live Class Scheduled: ${title}`, `${req.user.name} scheduled a ${pName} classroom (${date} at ${time}).`, true]
       );
 
       res.status(201).json({
@@ -740,7 +740,7 @@ export function createApp() {
           sender: m.sender_name,
           role: m.sender_role,
           text: m.message_text,
-          time: m.created_at.slice(11, 16),
+          time: String(m.created_at instanceof Date ? m.created_at.toISOString() : (m.created_at || '')).slice(11, 16),
         })),
       });
     } catch (err) {
@@ -788,7 +788,7 @@ export function createApp() {
           batch: r.assigned_batch || 'Cohort Alpha',
           progress: Number(r.overall_progress || 0),
           status: 'Active',
-          lastActive: r.updated_at ? r.updated_at.slice(0, 10) : 'Recently',
+          lastActive: r.updated_at ? String(r.updated_at instanceof Date ? r.updated_at.toISOString() : r.updated_at).slice(0, 10) : 'Recently',
         })),
       });
     } catch (err) {
@@ -938,12 +938,12 @@ export function createApp() {
       await dbRun(
         `INSERT INTO exam_submissions (id, exam_id, user_id, score, total, percentage, passed, answers, credential_hash)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [`sub-${Date.now()}`, exam.id, req.user.id, score, total, percentage, passed ? 1 : 0, JSON.stringify(answers), credentialHash]
+        [`sub-${Date.now()}`, exam.id, req.user.id, score, total, percentage, Boolean(passed), JSON.stringify(answers), credentialHash]
       );
 
       if (passed) {
         await dbRun(
-          `UPDATE users SET certificates_earned = certificates_earned + 1, overall_progress = MAX(overall_progress, 90) WHERE id = ?`,
+          `UPDATE users SET certificates_earned = certificates_earned + 1, overall_progress = CASE WHEN overall_progress < 90 THEN 90 ELSE overall_progress END WHERE id = ?`,
           [req.user.id]
         );
         await dispatchEmail({
@@ -955,8 +955,8 @@ export function createApp() {
         });
         await dbRun(
           `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
-           VALUES (?, ?, ?, ?, 'Just now', 'exam', 1)`,
-          [`notif-cert-${Date.now()}`, req.user.id, `Certificate Issued: ${exam.course}`, `Passed ${exam.title} (${percentage}%). Hash: ${credentialHash}`]
+           VALUES (?, ?, ?, ?, 'Just now', 'exam', ?)`,
+          [`notif-cert-${Date.now()}`, req.user.id, `Certificate Issued: ${exam.course}`, `Passed ${exam.title} (${percentage}%). Hash: ${credentialHash}`, true]
         );
       }
 
@@ -1206,8 +1206,8 @@ export function createApp() {
 
       await dbRun(
         `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
-         VALUES (?, ?, 'Payment Receipt Confirmed', ?, 'Just now', 'payment', 1)`,
-        [`notif-pmt-${Date.now()}`, req.user.id, `Invoice #${invoiceId} (${finalAmount}) for ${courseCode} settled successfully.`]
+         VALUES (?, ?, 'Payment Receipt Confirmed', ?, 'Just now', 'payment', ?)`,
+        [`notif-pmt-${Date.now()}`, req.user.id, `Invoice #${invoiceId} (${finalAmount}) for ${courseCode} settled successfully.`, true]
       );
 
       res.json({
@@ -1248,7 +1248,7 @@ export function createApp() {
 
   app.post('/api/notifications/mark-read', verifyZeroTrustToken, async (req, res, next) => {
     try {
-      await dbRun(`UPDATE notifications SET unread = 0 WHERE user_id IS NULL OR user_id = ?`, [req.user.id]);
+      await dbRun(`UPDATE notifications SET unread = ? WHERE user_id IS NULL OR user_id = ?`, [false, req.user.id]);
       res.json({ success: true });
     } catch (err) {
       next(err);
@@ -1278,7 +1278,7 @@ export function createApp() {
           return {
             ...clean,
             batch: clean.assignedBatch,
-            registeredDate: (clean.profileMeta.enrolledDate || clean.createdAt || '').slice(0, 10),
+            registeredDate: String(clean.profileMeta.enrolledDate || (clean.createdAt instanceof Date ? clean.createdAt.toISOString() : clean.createdAt) || '').slice(0, 10),
             paymentStatus: p ? p.status : 'Paid',
             dueAmount: p && p.status !== 'Paid' ? p.amount : '$0',
             dueDate: p ? p.due_date : '2026-12-31',
@@ -1465,8 +1465,8 @@ export function createApp() {
 
       await dbRun(
         `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
-         VALUES (?, NULL, ?, ?, 'Just now', 'security', 1)`,
-        [`notif-brd-${Date.now()}`, subject, message]
+         VALUES (?, NULL, ?, ?, 'Just now', 'security', ?)`,
+        [`notif-brd-${Date.now()}`, subject, message, true]
       );
 
       res.json({
@@ -1501,8 +1501,8 @@ export function createApp() {
 
       await dbRun(
         `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
-         VALUES (?, ?, ?, ?, 'Just now', 'exam', 1)`,
-        [`notif-admcert-${Date.now()}`, student.id, 'Official Certificate Dispatched', `${certTitle} (${credentialHash}) sent to ${student.email}.`]
+         VALUES (?, ?, ?, ?, 'Just now', 'exam', ?)`,
+        [`notif-admcert-${Date.now()}`, student.id, 'Official Certificate Dispatched', `${certTitle} (${credentialHash}) sent to ${student.email}.`, true]
       );
 
       res.json({

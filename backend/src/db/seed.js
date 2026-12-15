@@ -400,9 +400,9 @@ export async function seedIfEmpty() {
 
   // 4. Seed Live Sessions & Chat
   const sessions = [
-    ['sess-101', 'ngn-ai-301', 'Live Lab: Real-time LLM Telemetry Stream Ingestion with Kafka & Rust', 'Dr. Elena Rostova', 'TRN-5012-FAC', 'Today', '20:00 - 22:00 GMT+6', 'Live in 45m', 1, 'jitsi', 'Jitsi Meet (Free Open Source)', 'https://meet.jit.si/NGNTC-AI-301-KafkaRust-Lab', 'NGNTC-2026', 480],
-    ['sess-102', 'ngn-net-401', 'Workshop: Building eBPF Packet Sniffers for 100Gbps Fabrics', 'Engr. Marcus Vance', 'TRN-5013-FAC', 'Tomorrow', '19:00 - 21:30 GMT+6', 'Scheduled', 0, 'gmeet', 'Google Meet', 'https://meet.google.com/ngn-ebpf-fabric', 'No passcode required', 620],
-    ['sess-103', 'ngn-sys-501', 'Deep Dive: Mitigating Split-Brain in Distributed etcd Clusters', 'Sarah Jenkins', 'TRN-5014-FAC', 'Saturday', '15:00 - 17:30 GMT+6', 'Scheduled', 0, 'teams', 'Microsoft Teams', 'https://teams.microsoft.com/l/meetup-join/ngntc-etcd-splitbrain', '894 219', 512],
+    ['sess-101', 'ngn-ai-301', 'Live Lab: Real-time LLM Telemetry Stream Ingestion with Kafka & Rust', 'Dr. Elena Rostova', 'TRN-5012-FAC', 'Today', '20:00 - 22:00 GMT+6', 'Live in 45m', true, 'jitsi', 'Jitsi Meet (Free Open Source)', 'https://meet.jit.si/NGNTC-AI-301-KafkaRust-Lab', 'NGNTC-2026', 480],
+    ['sess-102', 'ngn-net-401', 'Workshop: Building eBPF Packet Sniffers for 100Gbps Fabrics', 'Engr. Marcus Vance', 'TRN-5013-FAC', 'Tomorrow', '19:00 - 21:30 GMT+6', 'Scheduled', false, 'gmeet', 'Google Meet', 'https://meet.google.com/ngn-ebpf-fabric', 'No passcode required', 620],
+    ['sess-103', 'ngn-sys-501', 'Deep Dive: Mitigating Split-Brain in Distributed etcd Clusters', 'Sarah Jenkins', 'TRN-5014-FAC', 'Saturday', '15:00 - 17:30 GMT+6', 'Scheduled', false, 'teams', 'Microsoft Teams', 'https://teams.microsoft.com/l/meetup-join/ngntc-etcd-splitbrain', '894 219', 512],
   ];
   for (const s of sessions) {
     await dbRun(
@@ -561,10 +561,10 @@ export async function seedIfEmpty() {
 
   // 9. Seed Notifications & Email Logs
   const notifs = [
-    ['notif-1', null, 'Live Training Session Starting Soon', "Dr. Elena Rostova's session 'Real-time LLM Telemetry Stream Ingestion' begins on Jitsi Meet.", '15m ago', 'live', 1],
-    ['notif-2', null, 'Certification Exam Available', 'NGN-CNA Certification Exam is open in your Assessments portal.', '2h ago', 'exam', 1],
-    ['notif-3', 'NGN-9842-SEC', 'Payment Receipt Confirmed', 'Invoice #INV-2026-8801 has been settled via Secured Gateway.', 'Yesterday', 'payment', 0],
-    ['notif-4', null, 'Security Shield: Zero-Trust Active', 'Continuous session verification and AES-256 vault protection active.', '2 days ago', 'security', 0],
+    ['notif-1', null, 'Live Training Session Starting Soon', "Dr. Elena Rostova's session 'Real-time LLM Telemetry Stream Ingestion' begins on Jitsi Meet.", '15m ago', 'live', true],
+    ['notif-2', null, 'Certification Exam Available', 'NGN-CNA Certification Exam is open in your Assessments portal.', '2h ago', 'exam', true],
+    ['notif-3', 'NGN-9842-SEC', 'Payment Receipt Confirmed', 'Invoice #INV-2026-8801 has been settled via Secured Gateway.', 'Yesterday', 'payment', false],
+    ['notif-4', null, 'Security Shield: Zero-Trust Active', 'Continuous session verification and AES-256 vault protection active.', '2 days ago', 'security', false],
   ];
   for (const n of notifs) {
     await dbRun(
