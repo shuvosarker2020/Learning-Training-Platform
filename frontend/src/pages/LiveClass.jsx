@@ -1,126 +1,170 @@
-import React, { useState } from 'react';
-import { 
-  Radio, 
-  Send, 
-  Mic, 
-  MicOff, 
-  Video as VideoIcon, 
-  VideoOff, 
-  Hand, 
-  MessageSquare, 
-  Users, 
-  Share2, 
-  Terminal, 
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Send,
+  Mic,
+  MicOff,
+  Video as VideoIcon,
+  VideoOff,
+  Hand,
+  MessageSquare,
+  Users,
+  ExternalLink,
+  Terminal,
   Maximize2,
   ShieldAlert,
   Code2,
-  Sparkles
 } from 'lucide-react';
 import WatermarkOverlay from '../components/WatermarkOverlay';
 import { CURRENT_STUDENT, UPCOMING_TRAININGS } from '../data/mockData';
+import { apiRequest, getStoredToken } from '../lib/api';
 
-export default function LiveClass() {
-  const session = UPCOMING_TRAININGS[0];
+export default function LiveClass({ currentUser }) {
+  const [sessions, setSessions] = useState(UPCOMING_TRAININGS);
+  const [selectedSession, setSelectedSession] = useState(UPCOMING_TRAININGS[0]);
   const [micMuted, setMicMuted] = useState(true);
   const [videoOff, setVideoOff] = useState(true);
   const [handRaised, setHandRaised] = useState(false);
-  const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'code' | 'attendees'
+  const [activeTab, setActiveTab] = useState('chat');
   const [chatInput, setChatInput] = useState('');
-  
+  const [compileOutput, setCompileOutput] = useState('');
+  const playerContainerRef = useRef(null);
+
   const [messages, setMessages] = useState([
     {
       id: 1,
-      sender: "Dr. Elena Rostova",
-      role: "Instructor",
-      time: "20:02",
-      text: "Welcome everyone! Today we are benchmarking PPO (Proximal Policy Optimization) reinforcement learning on Kafka live packet queues."
+      sender: 'Dr. Elena Rostova',
+      role: 'Instructor',
+      time: '20:02',
+      text: 'Welcome everyone! Today we are benchmarking PPO reinforcement learning on Kafka live packet queues.',
     },
-    {
-      id: 2,
-      sender: "Marcus CCIE",
-      role: "Teaching Assistant",
-      time: "20:04",
-      text: "Please clone the GitHub repo from the Documents Vault before running the Rust ingestion pipeline."
-    },
-    {
-      id: 3,
-      sender: "David Chen",
-      role: "Student",
-      time: "20:07",
-      text: "Dr. Elena, will the model inference latency remain sub-1ms under 50Gbps packet blast?"
-    },
-    {
-      id: 4,
-      sender: "Dr. Elena Rostova",
-      role: "Instructor",
-      time: "20:08",
-      text: "Great question David! Yes, because we compile the policy net with TensorRT FP16 quantization directly on the SmartNIC FPGA."
-    }
   ]);
 
-  const handleSendMessage = (e) => {
+  useEffect(() => {
+    apiRequest('/sessions')
+      .then((res) => {
+        if (Array.isArray(res.sessions) && res.sessions.length > 0) {
+          setSessions(res.sessions);
+          setSelectedSession(res.sessions[0]);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!getStoredToken() || !selectedSession?.id) return;
+
+    const loadChat = () => {
+      apiRequest(`/sessions/${selectedSession.id}/chat`)
+        .then((res) => {
+          if (Array.isArray(res.messages) && res.messages.length > 0) {
+            setMessages(res.messages);
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadChat();
+    const timer = setInterval(loadChat, 5000);
+    return () => clearInterval(timer);
+  }, [selectedSession?.id, currentUser?.id]);
+
+  const handleSendMessage = async (e) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        sender: CURRENT_STUDENT.name,
-        role: "Student (You)",
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        text: chatInput
-      }
-    ]);
+    const text = chatInput.trim();
     setChatInput('');
+
+    try {
+      const res = await apiRequest(`/sessions/${selectedSession.id}/chat`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      if (res.message) {
+        setMessages((prev) => [...prev, res.message]);
+      }
+    } catch {
+      const activeUser = currentUser || CURRENT_STUDENT;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          sender: activeUser.name,
+          role: 'Student',
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          text,
+        },
+      ]);
+    }
   };
+
+  const handleFullscreen = () => {
+    if (!playerContainerRef.current) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      playerContainerRef.current.requestFullscreen?.().catch(() => {});
+    }
+  };
+
+  const activeUser = currentUser || CURRENT_STUDENT;
 
   return (
     <div className="space-y-4">
-      {/* Top Session Title Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-slate-900 border border-slate-800">
         <div className="flex items-center gap-3">
           <span className="flex h-3 w-3 relative">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500"></span>
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500" />
           </span>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-mono font-bold text-rose-400 uppercase tracking-wider">
                 LIVE INTERACTIVE CLASSROOM
               </span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                WebRTC HD Stream • {session.zoomOrWebRTC}
+                {selectedSession.platformName}
               </span>
             </div>
-            <h1 className="text-sm sm:text-base font-bold text-white mt-0.5">
-              {session.title}
-            </h1>
+            <h1 className="text-sm sm:text-base font-bold text-white mt-0.5">{selectedSession.title}</h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs font-mono">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
-            <Users className="w-3.5 h-3.5 text-cyan-400" />
-            <span>482 Connected Engineers</span>
-          </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-800 text-emerald-400">
-            <ShieldAlert className="w-3.5 h-3.5" />
-            <span>Anti-Leak Steganography On</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+          <select
+            value={selectedSession.id}
+            onChange={(e) => {
+              const found = sessions.find((s) => s.id === e.target.value);
+              if (found) setSelectedSession(found);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+          >
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title.slice(0, 42)} ({s.date})
+              </option>
+            ))}
+          </select>
+
+          <a
+            href={selectedSession.meetingUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Open External Room</span>
+          </a>
         </div>
       </div>
 
-      {/* Main Classroom Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        
-        {/* Left 2 Cols: Live Video Feed & Controls */}
         <div className="lg:col-span-2 space-y-3">
-          <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl flex items-center justify-center group">
-            {/* Dynamic Watermark Overlay to prevent unauthorized recording */}
-            <WatermarkOverlay />
+          <div
+            ref={playerContainerRef}
+            className="relative aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl flex items-center justify-center group"
+          >
+            <WatermarkOverlay user={activeUser} />
 
-            {/* Video Mock stream (Simulated Live broadcast) */}
             <video
               className="w-full h-full object-cover"
               autoPlay
@@ -131,25 +175,22 @@ export default function LiveClass() {
               src="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
             />
 
-            {/* Live Indicator overlay */}
             <div className="absolute top-4 left-4 z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-rose-600/90 text-white text-xs font-bold font-mono tracking-wider shadow-lg">
               <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
               <span>LIVE • BROADCAST</span>
             </div>
 
-            {/* Instructor Picture-in-Picture */}
             <div className="absolute bottom-4 right-4 z-30 w-36 h-24 sm:w-44 sm:h-28 rounded-xl overflow-hidden border-2 border-cyan-400 bg-slate-900 shadow-2xl">
               <img
                 src="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=300"
-                alt="Dr. Elena Rostova"
+                alt={selectedSession.instructor}
                 className="w-full h-full object-cover"
               />
               <div className="absolute bottom-0 inset-x-0 bg-slate-950/80 px-2 py-0.5 text-[10px] font-mono text-cyan-300 truncate">
-                Dr. Elena (Host)
+                {selectedSession.instructor} (Host)
               </div>
             </div>
 
-            {/* Simulated Live Code terminal snippet on video */}
             <div className="absolute top-4 right-4 z-30 hidden sm:block p-3 rounded-lg bg-slate-950/90 border border-cyan-500/30 text-[11px] font-mono text-cyan-400 max-w-xs shadow-xl">
               <div className="flex items-center gap-1.5 text-slate-400 mb-1 text-[10px]">
                 <Terminal className="w-3 h-3 text-cyan-400" />
@@ -159,17 +200,13 @@ export default function LiveClass() {
             </div>
           </div>
 
-          {/* Interactive Control Console */}
           <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setMicMuted(!micMuted)}
                 className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
-                  micMuted
-                    ? 'bg-rose-950/60 border-rose-800 text-rose-400 hover:bg-rose-900/60'
-                    : 'bg-emerald-950/60 border-emerald-800 text-emerald-400'
+                  micMuted ? 'bg-rose-950/60 border-rose-800 text-rose-400 hover:bg-rose-900/60' : 'bg-emerald-950/60 border-emerald-800 text-emerald-400'
                 }`}
-                title={micMuted ? "Unmute Microphone" : "Mute Microphone"}
               >
                 {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                 <span className="hidden sm:inline">{micMuted ? 'Muted' : 'Speaking'}</span>
@@ -178,11 +215,8 @@ export default function LiveClass() {
               <button
                 onClick={() => setVideoOff(!videoOff)}
                 className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
-                  videoOff
-                    ? 'bg-slate-800 border-slate-700 text-slate-400'
-                    : 'bg-cyan-950 border-cyan-800 text-cyan-400'
+                  videoOff ? 'bg-slate-800 border-slate-700 text-slate-400' : 'bg-cyan-950 border-cyan-800 text-cyan-400'
                 }`}
-                title={videoOff ? "Start Camera" : "Stop Camera"}
               >
                 {videoOff ? <VideoOff className="w-4 h-4" /> : <VideoIcon className="w-4 h-4" />}
                 <span className="hidden sm:inline">{videoOff ? 'Camera Off' : 'Camera On'}</span>
@@ -191,9 +225,7 @@ export default function LiveClass() {
               <button
                 onClick={() => setHandRaised(!handRaised)}
                 className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
-                  handRaised
-                    ? 'bg-amber-500 text-slate-950 font-bold border-amber-400 shadow-md shadow-amber-500/30'
-                    : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                  handRaised ? 'bg-amber-500 text-slate-950 font-bold border-amber-400 shadow-md' : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
                 }`}
               >
                 <Hand className={`w-4 h-4 ${handRaised ? 'animate-bounce' : ''}`} />
@@ -202,17 +234,18 @@ export default function LiveClass() {
             </div>
 
             <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-300">
+                <Users className="w-3.5 h-3.5 text-cyan-400" />
+                <span>{selectedSession.attendeesCount || 480} Engineers</span>
+              </div>
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-800 text-xs font-mono text-emerald-400">
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Steganography On</span>
+              </div>
               <button
-                onClick={() => alert("Screen share is restricted to Host & Presenters in Level-3 Zero-Trust mode.")}
-                className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Share2 className="w-4 h-4 text-cyan-400" />
-                <span className="hidden sm:inline">Share Screen</span>
-              </button>
-              <button
-                onClick={() => alert("Switched to Fullscreen Presentation Mode")}
+                onClick={handleFullscreen}
                 className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs cursor-pointer"
-                title="Fullscreen"
+                title="Toggle Fullscreen"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
@@ -220,16 +253,12 @@ export default function LiveClass() {
           </div>
         </div>
 
-        {/* Right Col: Live Chat & Collaborative Code Tab */}
         <div className="h-[520px] rounded-2xl bg-slate-900 border border-slate-800 flex flex-col overflow-hidden">
-          {/* Tabs */}
           <div className="flex items-center border-b border-slate-800 bg-slate-950/80 p-1">
             <button
               onClick={() => setActiveTab('chat')}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                activeTab === 'chat'
-                  ? 'bg-slate-800 text-cyan-400 shadow'
-                  : 'text-slate-400 hover:text-white'
+                activeTab === 'chat' ? 'bg-slate-800 text-cyan-400 shadow' : 'text-slate-400 hover:text-white'
               }`}
             >
               <MessageSquare className="w-3.5 h-3.5" />
@@ -238,9 +267,7 @@ export default function LiveClass() {
             <button
               onClick={() => setActiveTab('code')}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                activeTab === 'code'
-                  ? 'bg-slate-800 text-cyan-400 shadow'
-                  : 'text-slate-400 hover:text-white'
+                activeTab === 'code' ? 'bg-slate-800 text-cyan-400 shadow' : 'text-slate-400 hover:text-white'
               }`}
             >
               <Code2 className="w-3.5 h-3.5" />
@@ -248,7 +275,6 @@ export default function LiveClass() {
             </button>
           </div>
 
-          {/* Chat Panel */}
           {activeTab === 'chat' && (
             <>
               <div className="flex-1 p-4 overflow-y-auto space-y-3 font-sans text-xs">
@@ -257,14 +283,9 @@ export default function LiveClass() {
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-bold text-slate-200 flex items-center gap-1.5">
                         {m.sender}
-                        {m.role.includes('Instructor') && (
+                        {String(m.role).includes('Instructor') && (
                           <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-cyan-950 text-cyan-400 border border-cyan-800">
                             HOST
-                          </span>
-                        )}
-                        {m.role.includes('You') && (
-                          <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-purple-950 text-purple-400 border border-purple-800">
-                            YOU
                           </span>
                         )}
                       </span>
@@ -277,13 +298,12 @@ export default function LiveClass() {
                 ))}
               </div>
 
-              {/* Chat Input */}
               <form onSubmit={handleSendMessage} className="p-3 border-t border-slate-800 bg-slate-950/60 flex items-center gap-2">
                 <input
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="Ask Dr. Elena or share code..."
+                  placeholder="Ask instructor or post telemetry question..."
                   className="flex-1 px-3 py-2 text-xs bg-slate-900 border border-slate-800 rounded-xl text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors"
                 />
                 <button
@@ -296,7 +316,6 @@ export default function LiveClass() {
             </>
           )}
 
-          {/* Collaborative Code Tab */}
           {activeTab === 'code' && (
             <div className="flex-1 p-4 bg-slate-950 flex flex-col font-mono text-xs overflow-hidden">
               <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-slate-400 text-[11px]">
@@ -316,15 +335,20 @@ async fn main() {
         .create()
         .expect("Producer creation error");
 
-    println!("⚡ Connected to NGN-1M Terabit Stream");
+    println!("Connected to NGN-1M Terabit Stream");
 }`}
                 className="flex-1 mt-2 bg-transparent text-cyan-300 font-mono text-xs resize-none focus:outline-none leading-relaxed"
                 spellCheck="false"
               />
+              {compileOutput && (
+                <div className="p-2 rounded bg-emerald-950/60 border border-emerald-800 text-emerald-300 text-[10px] mb-2">
+                  {compileOutput}
+                </div>
+              )}
               <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-                <span>Ctrl + Enter to compile on remote cluster</span>
-                <button 
-                  onClick={() => alert("Simulation compiled successfully: 0 warnings, latency benchmark 0.42ms.")}
+                <span>Remote Telemetry Cluster</span>
+                <button
+                  onClick={() => setCompileOutput('Compiled cleanly (0 warnings) • P99 latency: 0.42ms')}
                   className="px-2.5 py-1 rounded bg-cyan-600 text-white font-bold text-[10px] cursor-pointer"
                 >
                   Run Benchmark

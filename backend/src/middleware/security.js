@@ -1,30 +1,54 @@
 import jwt from 'jsonwebtoken';
+import { env } from '../config/env.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'ngntc-enterprise-zero-trust-secret-key-9824!';
+export function generateAuthToken(user) {
+  return jwt.sign(
+    {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
+    env.jwtSecret,
+    { expiresIn: env.jwtExpiresIn }
+  );
+}
 
 /**
  * Verify Zero-Trust JWT session token
  */
 export function verifyZeroTrustToken(req, res, next) {
   const authHeader = req.headers['authorization'];
-  if (!authHeader) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({
       error: 'Access Denied: Missing Zero-Trust Security Token',
-      code: 'AUTH_TOKEN_MISSING'
+      code: 'AUTH_TOKEN_MISSING',
     });
   }
 
-  const token = authHeader.split(' ')[1];
+  const token = authHeader.slice(7).trim();
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, env.jwtSecret);
     req.user = decoded;
     next();
-  } catch (err) {
+  } catch {
     return res.status(403).json({
       error: 'Security Token Expired or Invalid',
-      code: 'AUTH_TOKEN_INVALID'
+      code: 'AUTH_TOKEN_INVALID',
     });
   }
+}
+
+export function optionalZeroTrustToken(req, _res, next) {
+  const authHeader = req.headers['authorization'];
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    try {
+      req.user = jwt.verify(authHeader.slice(7).trim(), env.jwtSecret);
+    } catch {
+      req.user = null;
+    }
+  }
+  next();
 }
 
 /**
@@ -35,7 +59,7 @@ export function requireRole(allowedRoles = []) {
     if (!req.user || !allowedRoles.includes(req.user.role)) {
       return res.status(403).json({
         error: 'Forbidden: Insufficient privileges for this enterprise resource',
-        code: 'INSUFFICIENT_PERMISSIONS'
+        code: 'INSUFFICIENT_PERMISSIONS',
       });
     }
     next();
@@ -44,7 +68,7 @@ export function requireRole(allowedRoles = []) {
 
 /**
  * Generate Short-Lived Anti-Leak Signed Token
- * Encodes student ID, client IP, and short expiry timestamp
+ * Encodes user ID, client IP, resource ID, and short expiry timestamp
  */
 export function generateSignedContentToken(userId, ipAddress, resourceId, durationMinutes = 15) {
   return jwt.sign(
@@ -53,9 +77,13 @@ export function generateSignedContentToken(userId, ipAddress, resourceId, durati
       ip: ipAddress,
       res: resourceId,
       purpose: 'STREAMING_DECRYPT',
-      watermarkToken: `WM-${userId}-${Date.now().toString(36)}`
+      watermarkToken: `WM-${userId}-${Date.now().toString(36)}`,
     },
-    JWT_SECRET,
+    env.jwtSecret,
     { expiresIn: `${durationMinutes}m` }
   );
+}
+
+export function verifySignedContentToken(token) {
+  return jwt.verify(token, env.jwtSecret);
 }

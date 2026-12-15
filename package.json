@@ -1,0 +1,15 @@
+{
+  "name": "next-generation-network-training-centre",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Next Generation Network Training Centre (NGNTC) - Production Live Platform",
+  "scripts": {
+    "install:all": "npm --prefix frontend install && npm --prefix backend install",
+    "build": "npm --prefix frontend run build",
+    "migrate": "npm --prefix backend run migrate",
+    "start": "npm --prefix backend start",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "test": "npm --prefix backend test"
+  }
+}

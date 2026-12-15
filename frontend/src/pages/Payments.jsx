@@ -1,39 +1,77 @@
 import React, { useState } from 'react';
-import { 
-  CreditCard, 
-  Smartphone, 
-  Building2, 
-  CheckCircle2, 
-  Receipt, 
-  ShieldCheck, 
-  Download, 
+import {
+  CreditCard,
+  Smartphone,
+  Building2,
+  CheckCircle2,
+  Receipt,
+  ShieldCheck,
+  Download,
   Lock,
-  ArrowRight
+  ArrowRight,
+  AlertCircle,
 } from 'lucide-react';
 import { COURSES, CURRENT_STUDENT } from '../data/mockData';
+import { apiRequest } from '../lib/api';
 
-export default function Payments() {
-  const [selectedMethod, setSelectedMethod] = useState('card'); // 'card' | 'mfs' | 'paypal' | 'corp'
+export default function Payments({ currentUser }) {
+  const [selectedMethod, setSelectedMethod] = useState('card');
   const [selectedCourseId, setSelectedCourseId] = useState('ngn-ai-301');
   const [processing, setProcessing] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
-  const [lastTxId, setLastTxId] = useState('TX-NGN-2026-98421');
+  const [lastTxId, setLastTxId] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const selectedCourse = COURSES.find(c => c.id === selectedCourseId) || COURSES[0];
+  const selectedCourse = COURSES.find((c) => c.id === selectedCourseId) || COURSES[0];
+  const activeUser = currentUser || CURRENT_STUDENT;
 
-  const handleCheckout = (e) => {
+  const handleCheckout = async (e) => {
     e.preventDefault();
     setProcessing(true);
-    setTimeout(() => {
-      setProcessing(false);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest('/payments/process', {
+        method: 'POST',
+        body: JSON.stringify({
+          courseId: selectedCourse.id,
+          amount: selectedCourse.price,
+          paymentMethod: selectedMethod,
+        }),
+      });
+      setLastTxId(res.transactionId || res.invoiceId);
       setPaymentSuccess(true);
-      setLastTxId(`TX-NGN-${Math.floor(100000 + Math.random() * 900000)}`);
-    }, 1500);
+    } catch (err) {
+      setErrorMsg(err.message || 'Payment authorization failed.');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleDownloadInvoice = () => {
+    const content = [
+      `NEXT GENERATION NETWORK TRAINING CENTRE (NGNTC)`,
+      `OFFICIAL TAX INVOICE & PAYMENT RECEIPT`,
+      `================================================`,
+      `Transaction Reference: ${lastTxId}`,
+      `Student Name: ${activeUser.name} (${activeUser.id})`,
+      `Student Email: ${activeUser.email}`,
+      `Course Track: ${selectedCourse.code} - ${selectedCourse.title}`,
+      `Amount Paid: ${selectedCourse.price} USD`,
+      `Payment Method: ${selectedMethod.toUpperCase()}`,
+      `Date: ${new Date().toISOString().slice(0, 10)}`,
+      `Status: CONFIRMED`,
+    ].join('\n');
+    const blob = new Blob([content], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `NGNTC-Invoice-${lastTxId}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className="space-y-6">
-      {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800 text-cyan-400 text-xs font-mono mb-2">
@@ -44,7 +82,7 @@ export default function Payments() {
             Tuition &amp; Payment Options
           </h1>
           <p className="text-slate-400 text-xs sm:text-sm max-w-2xl mt-1">
-            Choose from credit card, local mobile financial services (bKash/Nagad/SSLCommerz), PayPal, or corporate purchase order. All transactions are 256-bit encrypted.
+            Choose credit card, mobile financial services (bKash/Nagad/SSLCommerz), PayPal, or corporate purchase order.
           </p>
         </div>
 
@@ -54,8 +92,14 @@ export default function Payments() {
         </div>
       </div>
 
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-300 text-xs font-mono flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {paymentSuccess ? (
-        /* Payment Success & Receipt Voucher */
         <div className="p-8 rounded-2xl bg-slate-900 border border-emerald-800/80 max-w-2xl mx-auto space-y-6">
           <div className="text-center space-y-3">
             <div className="inline-flex p-3 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 shadow-xl shadow-emerald-950/60">
@@ -63,7 +107,7 @@ export default function Payments() {
             </div>
             <h2 className="text-2xl font-bold text-white">Payment Confirmed!</h2>
             <p className="text-xs sm:text-sm text-slate-300">
-              Your enrollment in <strong>{selectedCourse.title}</strong> is active. An official tax invoice has been dispatched to {CURRENT_STUDENT.email}.
+              Your enrollment in <strong>{selectedCourse.title}</strong> is active and all lab resources are unlocked. Receipt sent to {activeUser.email}.
             </p>
           </div>
 
@@ -74,7 +118,7 @@ export default function Payments() {
             </div>
             <div className="flex justify-between text-slate-400">
               <span>Student ID:</span>
-              <span className="text-white">{CURRENT_STUDENT.id}</span>
+              <span className="text-white">{activeUser.id}</span>
             </div>
             <div className="flex justify-between text-slate-400">
               <span>Enrolled Course:</span>
@@ -92,11 +136,11 @@ export default function Payments() {
 
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
             <button
-              onClick={() => alert(`Downloaded Official Tax Invoice PDF for ${lastTxId}`)}
+              onClick={handleDownloadInvoice}
               className="flex-1 py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4 text-cyan-400" />
-              <span>Download PDF Invoice</span>
+              <span>Download Tax Invoice</span>
             </button>
             <button
               onClick={() => setPaymentSuccess(false)}
@@ -107,10 +151,7 @@ export default function Payments() {
           </div>
         </div>
       ) : (
-        /* Main Payment Terminal Grid */
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          {/* Left 2 Cols: Gateway Selector & Billing Form */}
           <div className="lg:col-span-2 space-y-6">
             <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
               <h2 className="text-sm font-mono font-bold uppercase tracking-wider text-white">
@@ -175,7 +216,6 @@ export default function Payments() {
                 </button>
               </div>
 
-              {/* Form Input fields */}
               <form onSubmit={handleCheckout} className="space-y-4 pt-4 border-t border-slate-800 text-xs">
                 {selectedMethod === 'card' && (
                   <div className="space-y-4">
@@ -183,13 +223,13 @@ export default function Payments() {
                       <label className="block text-slate-400 mb-1 font-mono">Cardholder Name</label>
                       <input
                         type="text"
-                        defaultValue="Alex Rahman"
+                        defaultValue={activeUser.name}
                         required
                         className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-400 mb-1 font-mono">Card Number (Encrypted)</label>
+                      <label className="block text-slate-400 mb-1 font-mono">Card Number (Tokenized)</label>
                       <input
                         type="text"
                         defaultValue="•••• •••• •••• 4242"
@@ -245,9 +285,8 @@ export default function Payments() {
                 {selectedMethod === 'paypal' && (
                   <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-center space-y-2">
                     <p className="text-slate-300">
-                      You will be redirected to PayPal's high-speed enterprise portal to complete the authentication token.
+                      Authorizes payment via PayPal Express Enterprise Checkout.
                     </p>
-                    <span className="text-[11px] font-mono text-cyan-400 block">Instant course unlock upon return</span>
                   </div>
                 )}
 
@@ -277,21 +316,19 @@ export default function Payments() {
                   disabled={processing}
                   className="w-full mt-4 py-3.5 px-6 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-sm tracking-wide shadow-xl shadow-cyan-500/25 transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
-                  {processing ? "Authorizing with Secured Bank Switch..." : `Pay ${selectedCourse.price} USD & Activate Track`}
+                  <span>{processing ? 'Settling Payment...' : `Pay ${selectedCourse.price} USD & Activate Track`}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
             </div>
           </div>
 
-          {/* Right Col: Order Summary & Course Selection */}
           <div className="space-y-4">
             <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
               <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
                 Enrollment Order Summary
               </h3>
 
-              {/* Course Selector */}
               <div>
                 <label className="block text-xs font-mono text-slate-400 mb-1">Select Track:</label>
                 <select
@@ -299,7 +336,7 @@ export default function Payments() {
                   onChange={(e) => setSelectedCourseId(e.target.value)}
                   className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
                 >
-                  {COURSES.map(c => (
+                  {COURSES.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.code}: {c.title} ({c.price})
                     </option>
@@ -314,25 +351,16 @@ export default function Payments() {
                 </div>
                 <div className="flex justify-between text-slate-400">
                   <span>Live Sandbox Labs:</span>
-                  <span className="text-emerald-400 font-bold">Included (Free)</span>
+                  <span className="text-emerald-400 font-bold">Included</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
                   <span>Certification Exam Attempt:</span>
-                  <span className="text-emerald-400 font-bold">Included (2 Attempts)</span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>Zero-Trust Infrastructure Fee:</span>
-                  <span className="text-slate-300">$0.00</span>
+                  <span className="text-emerald-400 font-bold">2 Attempts</span>
                 </div>
                 <div className="pt-2 border-t border-slate-800 flex justify-between text-sm font-bold text-white">
                   <span>Total Due:</span>
                   <span className="text-cyan-400">{selectedCourse.price} USD</span>
                 </div>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 text-[11px] text-slate-400 space-y-1">
-                <span className="font-bold text-slate-200 block">30-Day Money-Back Guarantee</span>
-                <p>If not fully satisfied with lab depth, receive a full refund with one click.</p>
               </div>
             </div>
           </div>

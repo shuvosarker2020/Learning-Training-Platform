@@ -1,65 +1,47 @@
 import React, { useState } from 'react';
-import { 
-  User, 
-  GraduationCap, 
-  Briefcase, 
-  Lock, 
-  Mail, 
-  CheckCircle2, 
-  Sparkles, 
-  X, 
-  Award, 
+import {
+  GraduationCap,
+  Briefcase,
+  Lock,
+  CheckCircle2,
+  X,
   ShieldCheck,
   ArrowRight,
-  ExternalLink,
-  Loader2
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
-import { CURRENT_STUDENT, CURRENT_TRAINER } from '../data/mockData';
+import { apiRequest, setStoredToken } from '../lib/api';
 
-// Official multi-colored Google 'G' icon
-function GoogleIcon({ className = "w-4 h-4" }) {
+function GoogleIcon({ className = 'w-4 h-4' }) {
   return (
     <svg className={className} viewBox="0 0 24 24">
-      <path
-        fill="#4285F4"
-        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-      />
+      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
     </svg>
   );
 }
 
-export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole, setCurrentRole }) {
-  const [authMode, setAuthMode] = useState('signup-student'); // 'signup-student' | 'signup-trainer' | 'signin'
+const DEMO_SWITCH_ENABLED = import.meta.env.VITE_ENABLE_DEMO_SWITCHER !== 'false';
+
+export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
+  const [authMode, setAuthMode] = useState('signup-student');
   const [isGooglePickerOpen, setIsGooglePickerOpen] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
-  
-  // Custom Google input state
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
   const [customGmail, setCustomGmail] = useState('');
   const [customGoogleName, setCustomGoogleName] = useState('');
-  const [googleRole, setGoogleRole] = useState(authMode === 'signup-trainer' ? 'trainer' : 'student');
+  const [googleRole, setGoogleRole] = useState('student');
 
-  // Student form state
   const [studentForm, setStudentForm] = useState({
     name: '',
     email: '',
     password: '',
     track: 'AI-301: Enterprise AI & Autonomous Network Intelligence',
-    experience: 'Intermediate Engineer'
   });
 
-  // Trainer form state
   const [trainerForm, setTrainerForm] = useState({
     name: '',
     email: '',
@@ -68,147 +50,162 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
     department: 'Artificial Intelligence & 5G Core Networks',
     credentials: 'CCIE #49284, AWS Solutions Architect Pro',
     bio: '',
-    github: ''
+  });
+
+  const [loginForm, setLoginForm] = useState({
+    email: '',
+    password: '',
   });
 
   if (!isOpen) return null;
 
-  // Process Google / Gmail Authentication
+  const completeAuth = (data) => {
+    setStoredToken(data.token);
+    onAuthSuccess(data.user, data.user.role);
+    setErrorMsg('');
+    onClose();
+  };
+
   const handleGoogleAuth = async (emailToUse, nameToUse, roleToUse = googleRole) => {
-    setGoogleLoading(true);
+    setSubmitting(true);
+    setErrorMsg('');
+    const email = (emailToUse || customGmail || '').trim();
+    const parsedName = (nameToUse || customGoogleName || '').trim();
+    if (!email || !email.includes('@')) {
+      setSubmitting(false);
+      setErrorMsg('Please enter a valid Gmail address.');
+      return;
+    }
 
-    const email = emailToUse || customGmail || 'user@gmail.com';
-    const parsedName = nameToUse || customGoogleName || email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-    const isTrainer = roleToUse === 'trainer';
-
-    const avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(parsedName)}&background=0284c7&color=fff&size=200`;
-
-    // Attempt backend sync
     try {
-      await fetch('/api/auth/google', {
+      const data = await apiRequest('/auth/google', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email,
           name: parsedName,
           role: roleToUse,
-          picture: avatarUrl
-        })
+        }),
       });
-    } catch (e) {
-      // client-side fallback
-    }
-
-    setTimeout(() => {
-      setGoogleLoading(false);
       setIsGooglePickerOpen(false);
-
-      if (isTrainer) {
-        const newTrainer = {
-          ...CURRENT_TRAINER,
-          id: `TRN-${Math.floor(1000 + Math.random() * 9000)}-GGL`,
-          name: parsedName,
-          email: email.toLowerCase(),
-          avatar: avatarUrl,
-          role: 'trainer',
-          authProvider: 'Google (Gmail)',
-          securityLevel: 'Level-3 Zero Trust Google OIDC Verified'
-        };
-        onAuthSuccess(newTrainer, 'trainer');
-      } else {
-        const newStudent = {
-          ...CURRENT_STUDENT,
-          id: `NGN-${Math.floor(1000 + Math.random() * 9000)}-GGL`,
-          name: parsedName,
-          email: email.toLowerCase(),
-          avatar: avatarUrl,
-          role: 'student',
-          authProvider: 'Google (Gmail)',
-          securityLevel: 'Level-3 Zero Trust Google OIDC Verified',
-          assignedBatch: 'Batch-AI-301 (Google Cohort)'
-        };
-        onAuthSuccess(newStudent, 'student');
-      }
-
-      onClose();
-    }, 900);
-  };
-
-  const handleStudentSignup = (e) => {
-    e.preventDefault();
-    const newStudent = {
-      ...CURRENT_STUDENT,
-      name: studentForm.name || 'New Registered Student',
-      email: studentForm.email || 'student@ngntc.edu',
-      id: `NGN-${Math.floor(1000 + Math.random() * 9000)}-SEC`,
-      role: 'student',
-      assignedBatch: `Batch-${studentForm.track.slice(0, 6)}`
-    };
-    onAuthSuccess(newStudent, 'student');
-    onClose();
-  };
-
-  const handleTrainerSignup = (e) => {
-    e.preventDefault();
-    const newTrainer = {
-      ...CURRENT_TRAINER,
-      name: trainerForm.name || 'New Faculty Trainer',
-      email: trainerForm.email || 'trainer@faculty.ngntc.edu',
-      id: `TRN-${Math.floor(1000 + Math.random() * 9000)}-FAC`,
-      title: trainerForm.title,
-      department: trainerForm.department,
-      role: 'trainer'
-    };
-    onAuthSuccess(newTrainer, 'trainer');
-    onClose();
-  };
-
-  const handleQuickSwitch = (role) => {
-    if (role === 'student') {
-      onAuthSuccess(CURRENT_STUDENT, 'student');
-    } else {
-      onAuthSuccess(CURRENT_TRAINER, 'trainer');
+      completeAuth(data);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setSubmitting(false);
     }
-    onClose();
+  };
+
+  const handleStudentSignup = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const data = await apiRequest('/auth/signup-student', {
+        method: 'POST',
+        body: JSON.stringify(studentForm),
+      });
+      completeAuth(data);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleTrainerSignup = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const data = await apiRequest('/auth/signup-trainer', {
+        method: 'POST',
+        body: JSON.stringify(trainerForm),
+      });
+      completeAuth(data);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const data = await apiRequest('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(loginForm),
+      });
+      completeAuth(data);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleQuickSwitch = async (role) => {
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const data = await apiRequest('/auth/demo-login', {
+        method: 'POST',
+        body: JSON.stringify({ role }),
+      });
+      completeAuth(data);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
       <div className="relative w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-2xl space-y-6 my-8">
-        
-        {/* Close Button */}
         <button
-          onClick={onClose}
+          onClick={() => {
+            setErrorMsg('');
+            onClose();
+          }}
           className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
-        {/* Modal Header */}
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800 text-cyan-400 text-xs font-mono mb-2">
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Zero-Trust Enterprise Portal Access</span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-white">
-            {authMode === 'signup-student' && "Create Student Account"}
-            {authMode === 'signup-trainer' && "Apply & Register as Faculty Trainer"}
-            {authMode === 'signin' && "Sign In to NGNTC Platform"}
+            {authMode === 'signup-student' && 'Create Student Account'}
+            {authMode === 'signup-trainer' && 'Apply & Register as Faculty Trainer'}
+            {authMode === 'signin' && 'Sign In to NGNTC Platform'}
           </h2>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            {authMode === 'signup-student' && "Use any existing Gmail or work email to access cloud GPU sandboxes and lab vouchers."}
-            {authMode === 'signup-trainer' && "Register with your Gmail or faculty email to publish courses and create live class links."}
-            {authMode === 'signin' && "Authenticate via Zero-Trust biometric, password, or Google credentials."}
+            {authMode === 'signup-student' && 'Use any existing Gmail or work email to access cloud GPU sandboxes and lab vouchers.'}
+            {authMode === 'signup-trainer' && 'Register with your Gmail or faculty email to publish courses and create live class links.'}
+            {authMode === 'signin' && 'Authenticate via password or verified Google credentials.'}
           </p>
         </div>
 
-        {/* Role Toggle Tabs */}
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-800 text-rose-300 text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
         <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
           <button
             type="button"
             onClick={() => {
               setAuthMode('signup-student');
               setGoogleRole('student');
+              setErrorMsg('');
             }}
             className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               authMode === 'signup-student'
@@ -224,6 +221,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
             onClick={() => {
               setAuthMode('signup-trainer');
               setGoogleRole('trainer');
+              setErrorMsg('');
             }}
             className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               authMode === 'signup-trainer'
@@ -236,7 +234,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
           </button>
           <button
             type="button"
-            onClick={() => setAuthMode('signin')}
+            onClick={() => {
+              setAuthMode('signin');
+              setErrorMsg('');
+            }}
             className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               authMode === 'signin'
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow'
@@ -248,7 +249,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
           </button>
         </div>
 
-        {/* PRIMARY ACTION: Sign Up / Sign In with Google / Gmail */}
         <div className="space-y-3">
           <button
             type="button"
@@ -257,25 +257,23 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
           >
             <GoogleIcon className="w-5 h-5 flex-shrink-0" />
             <span>
-              {authMode === 'signup-trainer' 
-                ? "Sign up with any Gmail (as Trainer)" 
-                : authMode === 'signin' 
-                ? "Continue with Google / Gmail" 
-                : "Sign up with any existing Gmail"}
+              {authMode === 'signup-trainer'
+                ? 'Sign up with any Gmail (as Trainer)'
+                : authMode === 'signin'
+                ? 'Continue with Google / Gmail'
+                : 'Sign up with any existing Gmail'}
             </span>
           </button>
 
-          {/* Divider */}
           <div className="relative flex py-1 items-center">
-            <div className="flex-grow border-t border-slate-800"></div>
+            <div className="flex-grow border-t border-slate-800" />
             <span className="flex-shrink mx-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">
-              Or continue with manual details
+              Or continue with credentials
             </span>
-            <div className="flex-grow border-t border-slate-800"></div>
+            <div className="flex-grow border-t border-slate-800" />
           </div>
         </div>
 
-        {/* Form 1: Student Signup */}
         {authMode === 'signup-student' && (
           <form onSubmit={handleStudentSignup} className="space-y-4 text-xs">
             <div>
@@ -309,11 +307,12 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
                 )}
               </div>
               <div>
-                <label className="block text-slate-400 font-mono mb-1">Password</label>
+                <label className="block text-slate-400 font-mono mb-1">Password (min 6 chars)</label>
                 <input
                   type="password"
                   placeholder="••••••••••••"
                   required
+                  minLength={6}
                   value={studentForm.password}
                   onChange={(e) => setStudentForm({ ...studentForm, password: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
@@ -343,44 +342,48 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
               </select>
             </div>
 
-            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 space-y-1">
-              <span className="text-cyan-400 font-bold flex items-center gap-1.5 font-mono">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Automatic Provisioning Included:
-              </span>
-              <p>• GPU Sandbox &amp; P4 BMv2 Lab Appliance credentials</p>
-              <p>• Access to weekly live classes &amp; free Jitsi breakout rooms</p>
-              <p>• 2 official certification exam vouchers</p>
-            </div>
-
             <button
               type="submit"
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs sm:text-sm tracking-wide shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50 text-slate-950 font-bold text-xs sm:text-sm tracking-wide shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Register as Student &amp; Provision Resources</span>
+              <span>{submitting ? 'Provisioning Account...' : 'Register as Student & Provision Resources'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
         )}
 
-        {/* Form 2: Trainer / Instructor Signup & Profiling */}
         {authMode === 'signup-trainer' && (
           <form onSubmit={handleTrainerSignup} className="space-y-4 text-xs">
-            <div>
-              <label className="block text-slate-400 font-mono mb-1">Faculty / Trainer Full Name</label>
-              <input
-                type="text"
-                placeholder="e.g. Dr. Elena Rostova or Engr. Marcus Vance"
-                required
-                value={trainerForm.name}
-                onChange={(e) => setTrainerForm({ ...trainerForm, name: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-400 font-mono mb-1">Faculty Full Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Dr. Elena Rostova"
+                  required
+                  value={trainerForm.name}
+                  onChange={(e) => setTrainerForm({ ...trainerForm, name: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 font-mono mb-1">Password</label>
+                <input
+                  type="password"
+                  placeholder="••••••••••••"
+                  required
+                  minLength={6}
+                  value={trainerForm.password}
+                  onChange={(e) => setTrainerForm({ ...trainerForm, password: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-slate-400 font-mono mb-1">Email (Gmail or Faculty Address)</label>
+                <label className="block text-slate-400 font-mono mb-1">Email (Gmail or Faculty)</label>
                 <input
                   type="email"
                   placeholder="trainer@gmail.com"
@@ -394,7 +397,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
                 <label className="block text-slate-400 font-mono mb-1">Professional Title</label>
                 <input
                   type="text"
-                  placeholder="Principal AI Scientist / CCIE Architect"
                   required
                   value={trainerForm.title}
                   onChange={(e) => setTrainerForm({ ...trainerForm, title: e.target.value })}
@@ -407,52 +409,34 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
               <label className="block text-slate-400 font-mono mb-1">Industry Certifications &amp; Accreditations</label>
               <input
                 type="text"
-                placeholder="e.g. CCIE #49284, AWS Solutions Architect Pro, Ph.D. MIT"
                 value={trainerForm.credentials}
                 onChange={(e) => setTrainerForm({ ...trainerForm, credentials: e.target.value })}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
               />
             </div>
 
-            <div>
-              <label className="block text-slate-400 font-mono mb-1">Trainer Bio &amp; Research Focus</label>
-              <textarea
-                rows={2}
-                placeholder="Describe your enterprise engineering background, research publications, and areas of expertise..."
-                value={trainerForm.bio}
-                onChange={(e) => setTrainerForm({ ...trainerForm, bio: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-
-            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 space-y-1">
-              <span className="text-purple-400 font-bold flex items-center gap-1.5 font-mono">
-                <Briefcase className="w-3.5 h-3.5" />
-                Trainer Privileges &amp; Studio Unlocks:
-              </span>
-              <p>• Create &amp; issue free Jitsi Meet / Google Meet / Teams class joining links</p>
-              <p>• View student rosters, track completion benchmarks, and grade exams</p>
-            </div>
-
             <button
               type="submit"
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-400 hover:to-indigo-500 text-white font-bold text-xs sm:text-sm tracking-wide shadow-lg shadow-purple-950 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-400 hover:to-indigo-500 disabled:opacity-50 text-white font-bold text-xs sm:text-sm tracking-wide shadow-lg shadow-purple-950 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Submit Application &amp; Launch Trainer Studio</span>
+              <span>{submitting ? 'Registering Faculty...' : 'Submit Application & Launch Trainer Studio'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
         )}
 
-        {/* Form 3: Sign In (with Quick Switch for Demo) */}
         {authMode === 'signin' && (
-          <div className="space-y-4 text-xs">
+          <form onSubmit={handleLogin} className="space-y-4 text-xs">
             <div className="space-y-3">
               <div>
                 <label className="block text-slate-400 font-mono mb-1">Email Address</label>
                 <input
                   type="email"
-                  defaultValue="alex.rahman@enterprise.ngntc.edu"
+                  required
+                  placeholder="alex.rahman@enterprise.ngntc.edu"
+                  value={loginForm.email}
+                  onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
                 />
               </div>
@@ -460,50 +444,67 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
                 <label className="block text-slate-400 font-mono mb-1">Password</label>
                 <input
                   type="password"
-                  defaultValue="••••••••••••"
+                  required
+                  placeholder="••••••••••••"
+                  value={loginForm.password}
+                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
                 />
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-800 space-y-2">
-              <span className="text-slate-400 font-mono text-[11px] block">
-                Instant 1-Click Persona Login:
-              </span>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleQuickSwitch('student')}
-                  className="p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/60 text-left transition-colors cursor-pointer group"
-                >
-                  <div className="text-xs font-bold text-cyan-400 group-hover:text-cyan-300">
-                    Student Persona
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">Alex Rahman (Trainee)</div>
-                </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>{submitting ? 'Verifying Credentials...' : 'Sign In Securely'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleQuickSwitch('trainer')}
-                  className="p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-purple-500/60 text-left transition-colors cursor-pointer group"
-                >
-                  <div className="text-xs font-bold text-purple-400 group-hover:text-purple-300">
-                    Trainer Persona
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">Dr. Elena Rostova (Lead)</div>
-                </button>
+            {DEMO_SWITCH_ENABLED && (
+              <div className="pt-2 border-t border-slate-800 space-y-2">
+                <span className="text-slate-400 font-mono text-[11px] block">
+                  Quick Persona Login (Staging/Demo Mode):
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleQuickSwitch('student')}
+                    className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/60 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-cyan-400">Student</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 truncate">Alex Rahman</div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleQuickSwitch('trainer')}
+                    className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-purple-500/60 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-purple-400">Trainer</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 truncate">Dr. Elena</div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleQuickSwitch('admin')}
+                    className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-500/60 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-amber-400">Admin</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 truncate">M. Sterling</div>
+                  </button>
+                </div>
               </div>
-            </div>
-          </div>
+            )}
+          </form>
         )}
-
       </div>
 
-      {/* GOOGLE / GMAIL ACCOUNT CHOOSER POPUP MODAL */}
       {isGooglePickerOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-7 shadow-2xl space-y-5 text-slate-100 animate-in fade-in zoom-in-95 duration-200">
-            
+          <div className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-7 shadow-2xl space-y-5 text-slate-100">
             <button
               onClick={() => setIsGooglePickerOpen(false)}
               className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
@@ -511,29 +512,24 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
               <X className="w-5 h-5" />
             </button>
 
-            {/* Google Header */}
             <div className="text-center space-y-2">
               <div className="inline-flex p-3 rounded-2xl bg-white shadow-md mx-auto">
                 <GoogleIcon className="w-7 h-7" />
               </div>
-              <h3 className="text-lg font-bold text-white tracking-tight">
-                Sign in with Google
-              </h3>
+              <h3 className="text-lg font-bold text-white tracking-tight">Sign in with Google</h3>
               <p className="text-xs text-slate-400">
                 Choose an account to continue to <strong>Next Generation Network Training Centre</strong>
               </p>
             </div>
 
-            {/* Quick-Pick Existing Gmail Accounts */}
             <div className="space-y-2">
               <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider block">
-                Detected Google Accounts:
+                Existing Google Accounts:
               </span>
 
-              {/* Account 1: User's GitHub/Gmail identity */}
               <button
                 type="button"
-                disabled={googleLoading}
+                disabled={submitting}
                 onClick={() => handleGoogleAuth('shuvosarker2020@gmail.com', 'Shuvo Sarker', googleRole)}
                 className="w-full p-3 rounded-xl bg-slate-950 hover:bg-slate-800/80 border border-slate-800 hover:border-cyan-500/50 flex items-center justify-between text-left transition-all cursor-pointer group"
               >
@@ -550,32 +546,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
                   Select
                 </span>
               </button>
-
-              {/* Account 2: Student demo account */}
-              <button
-                type="button"
-                disabled={googleLoading}
-                onClick={() => handleGoogleAuth('alex.rahman@gmail.com', 'Alex Rahman', googleRole)}
-                className="w-full p-3 rounded-xl bg-slate-950 hover:bg-slate-800/80 border border-slate-800 hover:border-cyan-500/50 flex items-center justify-between text-left transition-all cursor-pointer group"
-              >
-                <div className="flex items-center gap-3">
-                  <img
-                    src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=150"
-                    alt="Alex Rahman"
-                    className="w-9 h-9 rounded-full object-cover ring-1 ring-slate-700"
-                  />
-                  <div>
-                    <h4 className="text-xs font-bold text-white group-hover:text-cyan-300">Alex Rahman</h4>
-                    <p className="text-[11px] text-slate-400 font-mono">alex.rahman@gmail.com</p>
-                  </div>
-                </div>
-                <span className="text-[10px] font-mono text-cyan-400 px-2 py-0.5 rounded bg-cyan-950 border border-cyan-800">
-                  Select
-                </span>
-              </button>
             </div>
 
-            {/* Custom Any Gmail Input Option */}
             <div className="pt-2 border-t border-slate-800 space-y-3">
               <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider block">
                 Or Use Any Other Gmail Address:
@@ -598,7 +570,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
                 />
               </div>
 
-              {/* Role Selector for Google Auth */}
               <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
                 <span className="text-slate-400 font-mono text-[11px]">Join As:</span>
                 <div className="flex gap-1.5">
@@ -625,11 +596,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
 
               <button
                 type="button"
-                disabled={googleLoading || (!customGmail && !customGoogleName)}
+                disabled={submitting || !customGmail}
                 onClick={() => handleGoogleAuth()}
                 className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-400 hover:to-cyan-400 disabled:opacity-50 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all"
               >
-                {googleLoading ? (
+                {submitting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
                     <span>Verifying with Google OAuth...</span>
@@ -642,15 +613,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, currentRole,
                 )}
               </button>
             </div>
-
-            <div className="text-center text-[10px] text-slate-500 leading-relaxed">
-              To continue, Google will share your name, email address, language preference, and profile picture with NGNTC.
-            </div>
-
           </div>
         </div>
       )}
-
     </div>
   );
 }

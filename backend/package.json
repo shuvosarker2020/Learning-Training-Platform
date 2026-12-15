@@ -1,12 +1,14 @@
 {
   "name": "ngntc-backend-api",
-  "version": "1.0.0",
-  "description": "Next Generation Network Training Centre - Secure Enterprise Backend API",
+  "version": "2.0.0",
+  "description": "Next Generation Network Training Centre - Production Enterprise Backend API",
   "main": "src/server.js",
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/api.test.js",
+    "migrate": "node src/db/migrate.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -15,6 +17,11 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
-    "jsonwebtoken": "^9.0.2"
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.2",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^6.10.1",
+    "pg": "^8.13.3",
+    "redis": "^4.7.0"
   }
 }

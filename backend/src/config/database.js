@@ -1,55 +1,433 @@
-/**
- * Database Configuration & Connection Routing
- * Next Generation Network Training Centre (NGNTC)
- * 
- * Supports:
- * - Dedicated database per tenant/microservice (Separate Database Architecture)
- * - Read/Write splitting (1 Primary Master for Writes, N Read-Replicas for Queries)
- * - PgBouncer connection pooling to support 1,000,000 concurrent users
- */
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import pg from 'pg';
+import { env } from './env.js';
+
+const { Pool } = pg;
+
+let mode = 'uninitialized'; // 'postgres' | 'sqlite'
+let pgPrimaryPool = null;
+let pgReplicaPools = [];
+let sqliteDb = null;
+let activeSqlitePath = env.sqlitePath;
+
+const SQLITE_SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT,
+  role TEXT NOT NULL DEFAULT 'student',
+  avatar TEXT,
+  headline TEXT,
+  title TEXT,
+  department TEXT,
+  bio TEXT,
+  credentials TEXT,
+  auth_provider TEXT DEFAULT 'local',
+  security_level TEXT DEFAULT 'Level-3 Zero Trust Verified',
+  assigned_batch TEXT DEFAULT 'Cohort Alpha',
+  enrolled_track TEXT DEFAULT 'AI-301: Enterprise AI & Autonomous Network Intelligence',
+  overall_progress INTEGER DEFAULT 0,
+  credits_earned INTEGER DEFAULT 0,
+  certificates_earned INTEGER DEFAULT 0,
+  access_options TEXT NOT NULL DEFAULT '{"gpuSandbox":true,"p4SwitchLab":true,"videoVault":true,"examVouchers":true,"downloadVault":true}',
+  skills TEXT NOT NULL DEFAULT '[]',
+  profile_meta TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+CREATE TABLE IF NOT EXISTS courses (
+  id TEXT PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  title TEXT NOT NULL,
+  track TEXT NOT NULL,
+  badge TEXT,
+  level TEXT,
+  duration TEXT,
+  instructor TEXT,
+  instructor_title TEXT,
+  instructor_avatar TEXT,
+  rating REAL DEFAULT 4.9,
+  enrolled_count INTEGER DEFAULT 0,
+  price TEXT NOT NULL,
+  thumbnail TEXT,
+  description TEXT,
+  syllabus TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS enrollments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  progress INTEGER DEFAULT 0,
+  cohort TEXT DEFAULT 'Cohort Alpha',
+  status TEXT DEFAULT 'Active',
+  enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(user_id, course_id)
+);
+
+CREATE TABLE IF NOT EXISTS assigned_resources (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  access_url TEXT NOT NULL,
+  expiry TEXT NOT NULL,
+  badge TEXT NOT NULL,
+  permission_key TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_sessions (
+  id TEXT PRIMARY KEY,
+  course_id TEXT,
+  title TEXT NOT NULL,
+  instructor TEXT NOT NULL,
+  instructor_id TEXT,
+  session_date TEXT NOT NULL,
+  session_time TEXT NOT NULL,
+  status TEXT DEFAULT 'Scheduled',
+  is_live_now INTEGER DEFAULT 0,
+  platform TEXT NOT NULL,
+  platform_name TEXT NOT NULL,
+  meeting_url TEXT NOT NULL,
+  passcode TEXT,
+  attendees_count INTEGER DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  sender_id TEXT,
+  sender_name TEXT NOT NULL,
+  sender_role TEXT NOT NULL,
+  message_text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_messages(session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS video_lectures (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  course TEXT NOT NULL,
+  duration TEXT NOT NULL,
+  resolution TEXT NOT NULL,
+  uploaded_at TEXT NOT NULL,
+  views INTEGER DEFAULT 0,
+  url TEXT NOT NULL,
+  poster TEXT,
+  chapters TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS video_notes (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL REFERENCES video_lectures(id) ON DELETE CASCADE,
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(user_id, video_id)
+);
+
+CREATE TABLE IF NOT EXISTS exams (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  course TEXT NOT NULL,
+  total_questions INTEGER NOT NULL,
+  duration_minutes INTEGER NOT NULL,
+  passing_score INTEGER NOT NULL,
+  difficulty TEXT NOT NULL,
+  due_date TEXT NOT NULL,
+  attempts_allowed INTEGER DEFAULT 3,
+  status TEXT DEFAULT 'Available',
+  questions TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS exam_submissions (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  score INTEGER NOT NULL,
+  total INTEGER NOT NULL,
+  percentage INTEGER NOT NULL,
+  passed INTEGER NOT NULL,
+  answers TEXT NOT NULL DEFAULT '{}',
+  credential_hash TEXT,
+  submitted_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size TEXT NOT NULL,
+  category TEXT NOT NULL,
+  course TEXT NOT NULL,
+  downloads INTEGER DEFAULT 0,
+  security TEXT DEFAULT 'Encrypted AES-256',
+  file_path TEXT,
+  original_name TEXT,
+  uploaded_by TEXT,
+  updated_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+  invoice_id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  student_name TEXT NOT NULL,
+  student_email TEXT NOT NULL,
+  course_code TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Pending',
+  payment_method TEXT,
+  paid_date TEXT DEFAULT '-',
+  due_date TEXT NOT NULL,
+  reminders_sent INTEGER DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_student ON payments(student_id);
+CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  time_label TEXT NOT NULL,
+  type TEXT NOT NULL,
+  unread INTEGER DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS email_logs (
+  id TEXT PRIMARY KEY,
+  recipient TEXT NOT NULL,
+  recipient_name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT,
+  time_label TEXT NOT NULL,
+  status TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+
+function toPgPlaceholders(sql) {
+  let index = 0;
+  return sql.replace(/\?/g, () => `$${++index}`);
+}
+
+function normalizeParams(params = []) {
+  return params.map((p) => (p === undefined ? null : typeof p === 'boolean' ? (mode === 'sqlite' ? (p ? 1 : 0) : p) : p));
+}
 
 export const dbConfig = {
   primary: {
-    host: process.env.DB_PRIMARY_HOST || 'postgres-primary.internal',
-    port: parseInt(process.env.DB_PORT || '5432', 10),
-    database: process.env.DB_NAME || 'ngntc_enterprise_db',
-    user: process.env.DB_USER || 'ngntc_admin',
-    password: process.env.DB_PASSWORD || 'secret_db_pass',
-    pool: {
-      min: 10,
-      max: 100, // PgBouncer handles the outer 50,000 connection pool
-      idleTimeoutMillis: 30000,
-    }
+    host: env.dbPrimaryHost,
+    port: env.dbPort,
+    database: env.dbName,
+    user: env.dbUser,
+    pool: { min: 10, max: 100, idleTimeoutMillis: 30000 },
   },
-  replicas: [
-    {
-      host: process.env.DB_REPLICA_1_HOST || 'postgres-replica-1.internal',
-      port: 5432,
-      database: 'ngntc_enterprise_db',
-    },
-    {
-      host: process.env.DB_REPLICA_2_HOST || 'postgres-replica-2.internal',
-      port: 5432,
-      database: 'ngntc_enterprise_db',
-    }
-  ],
+  replicas: env.dbReplicaHosts.map((host) => ({ host, port: env.dbPort, database: env.dbName })),
   redisCache: {
-    host: process.env.REDIS_HOST || 'redis-cluster.internal',
-    port: 6379,
-    ttlSeconds: 300, // 5 min catalog cache
-  }
+    host: env.redisHost || 'in-memory-fallback',
+    port: env.redisPort,
+    ttlSeconds: 300,
+  },
 };
 
-/**
- * Route database queries intelligently:
- * SELECT queries -> Read Replicas (Load Balanced)
- * INSERT/UPDATE/DELETE/TRANSACTION -> Primary Master
- */
 export function getDbConnection(queryType = 'READ') {
-  if (queryType === 'WRITE') {
-    return { target: 'PRIMARY_MASTER', host: dbConfig.primary.host };
+  if (mode === 'sqlite') {
+    return { target: 'SQLITE_PRIMARY', host: env.sqlitePath };
   }
-  // Round-robin or random replica selection
-  const replica = dbConfig.replicas[Math.floor(Math.random() * dbConfig.replicas.length)];
-  return { target: 'READ_REPLICA', host: replica.host };
+  if (queryType === 'WRITE' || pgReplicaPools.length === 0) {
+    return { target: 'PRIMARY_MASTER', host: env.dbPrimaryHost };
+  }
+  const idx = Math.floor(Math.random() * pgReplicaPools.length);
+  return { target: 'READ_REPLICA', host: env.dbReplicaHosts[idx] || env.dbPrimaryHost };
+}
+
+async function initPostgres() {
+  const basePoolOpts = env.databaseUrl
+    ? {
+        connectionString: env.databaseUrl,
+        ssl: env.dbSsl ? { rejectUnauthorized: false } : false,
+        max: 50,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 5000,
+      }
+    : {
+        host: env.dbPrimaryHost,
+        port: env.dbPort,
+        database: env.dbName,
+        user: env.dbUser,
+        password: env.dbPassword,
+        ssl: env.dbSsl ? { rejectUnauthorized: false } : false,
+        max: 50,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 5000,
+      };
+
+  pgPrimaryPool = new Pool(basePoolOpts);
+  await pgPrimaryPool.query('SELECT 1');
+
+  const initSqlPath = path.join(env.workspaceRoot, 'infra', 'db', 'init.sql');
+  if (fs.existsSync(initSqlPath)) {
+    const schemaSql = fs.readFileSync(initSqlPath, 'utf8');
+    await pgPrimaryPool.query(schemaSql);
+  }
+
+  pgReplicaPools = [];
+  for (const replicaHost of env.dbReplicaHosts) {
+    try {
+      const rPool = new Pool({
+        host: replicaHost,
+        port: env.dbPort,
+        database: env.dbName,
+        user: env.dbUser,
+        password: env.dbPassword,
+        ssl: env.dbSsl ? { rejectUnauthorized: false } : false,
+        max: 50,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 3000,
+      });
+      await rPool.query('SELECT 1');
+      pgReplicaPools.push(rPool);
+    } catch {
+      // Replica not available yet; primary will serve reads seamlessly
+    }
+  }
+  mode = 'postgres';
+}
+
+function initSqlite(customPath) {
+  const dbFilePath = customPath || env.sqlitePath;
+  if (dbFilePath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbFilePath), { recursive: true });
+  }
+  activeSqlitePath = dbFilePath;
+  sqliteDb = new DatabaseSync(dbFilePath);
+  sqliteDb.exec(SQLITE_SCHEMA);
+  mode = 'sqlite';
+}
+
+export async function initDatabase(options = {}) {
+  if (options.sqlitePath) {
+    initSqlite(options.sqlitePath);
+    return mode;
+  }
+
+  if (env.dbClient === 'postgres') {
+    const maxRetries = parseInt(process.env.DB_CONNECT_RETRIES || '5', 10);
+    let lastErr;
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        await initPostgres();
+        return mode;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxRetries) {
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+    }
+    if (!env.dbFallbackSqlite) {
+      throw lastErr;
+    }
+    console.warn(`PostgreSQL connection failed (${lastErr.message}); falling back to persistent SQLite (${env.sqlitePath}).`);
+  }
+
+  initSqlite();
+  return mode;
+}
+
+export async function dbAll(sql, params = [], { write = false } = {}) {
+  const cleanParams = normalizeParams(params);
+  if (mode === 'postgres') {
+    const pool = !write && pgReplicaPools.length > 0
+      ? pgReplicaPools[Math.floor(Math.random() * pgReplicaPools.length)]
+      : pgPrimaryPool;
+    const res = await pool.query(toPgPlaceholders(sql), cleanParams);
+    return res.rows;
+  }
+  const stmt = sqliteDb.prepare(sql);
+  return stmt.all(...cleanParams);
+}
+
+export async function dbGet(sql, params = [], { write = false } = {}) {
+  const rows = await dbAll(sql, params, { write });
+  return rows[0] || null;
+}
+
+export async function dbRun(sql, params = []) {
+  const cleanParams = normalizeParams(params);
+  if (mode === 'postgres') {
+    const res = await pgPrimaryPool.query(toPgPlaceholders(sql), cleanParams);
+    return { changes: res.rowCount || 0 };
+  }
+  const stmt = sqliteDb.prepare(sql);
+  const info = stmt.run(...cleanParams);
+  return { changes: Number(info.changes || 0) };
+}
+
+export async function getDbHealth() {
+  try {
+    await dbGet('SELECT 1 AS ok');
+    return {
+      ok: true,
+      mode,
+      primaryHost: mode === 'postgres' ? env.dbPrimaryHost : activeSqlitePath,
+      replicasActive: mode === 'postgres' ? pgReplicaPools.length : 0,
+    };
+  } catch (err) {
+    return { ok: false, mode, error: err.message };
+  }
+}
+
+export function getDbMode() {
+  return mode;
+}
+
+export function getSqliteFilePath() {
+  return activeSqlitePath;
+}
+
+export function createSqliteBackup(destPath) {
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  if (!sqliteDb || activeSqlitePath === ':memory:') {
+    fs.writeFileSync(destPath, `SQLite snapshot placeholder at ${new Date().toISOString()}\n`);
+    return destPath;
+  }
+  const escaped = destPath.replace(/'/g, "''");
+  sqliteDb.exec(`VACUUM INTO '${escaped}'`);
+  return destPath;
+}
+
+export async function closeDatabase() {
+  if (pgPrimaryPool) {
+    await pgPrimaryPool.end().catch(() => {});
+    pgPrimaryPool = null;
+  }
+  for (const rPool of pgReplicaPools) {
+    await rPool.end().catch(() => {});
+  }
+  pgReplicaPools = [];
+  if (sqliteDb) {
+    sqliteDb.close();
+    sqliteDb = null;
+  }
+  mode = 'uninitialized';
 }

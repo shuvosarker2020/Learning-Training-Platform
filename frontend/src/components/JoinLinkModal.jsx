@@ -1,72 +1,68 @@
-import React, { useState } from 'react';
-import { 
-  Link2, 
-  CheckCircle2, 
-  X, 
-  Sparkles, 
-  ArrowRight, 
-  ShieldCheck, 
-  Copy, 
+import React, { useState, useEffect } from 'react';
+import {
+  Link2,
+  CheckCircle2,
+  X,
+  ArrowRight,
   ExternalLink,
-  BookOpen,
-  Cpu,
-  Layers
+  AlertCircle,
 } from 'lucide-react';
+import { apiRequest } from '../lib/api';
 
-export default function JoinLinkModal({ isOpen, onClose, onJoinSuccess }) {
-  const [inviteInput, setInviteInput] = useState('');
+export default function JoinLinkModal({ isOpen, onClose, onJoinSuccess, initialCode = '' }) {
+  const [inviteInput, setInviteInput] = useState(initialCode);
   const [status, setStatus] = useState('idle'); // 'idle' | 'validating' | 'success' | 'error'
+  const [errorMsg, setErrorMsg] = useState('');
   const [unlockedPayload, setUnlockedPayload] = useState(null);
+
+  useEffect(() => {
+    if (initialCode) {
+      setInviteInput(initialCode);
+    }
+  }, [initialCode]);
 
   if (!isOpen) return null;
 
-  const handleValidateJoin = (e) => {
+  const handleValidateJoin = async (e) => {
     e.preventDefault();
     if (!inviteInput.trim()) return;
 
     setStatus('validating');
+    setErrorMsg('');
 
-    setTimeout(() => {
-      // Mock validation logic
-      const isAI = inviteInput.toLowerCase().includes('ai');
-      const isNet = inviteInput.toLowerCase().includes('net');
-
-      const payload = {
-        cohort: isAI ? 'Cohort-AI-2026-Alpha' : isNet ? 'Cohort-NET-5G-Core' : 'Enterprise Multi-Track Cohort',
-        trackTitle: isAI 
-          ? 'Enterprise AI & Autonomous Network Intelligence (AI-301)' 
-          : 'Next-Gen Software-Defined Networking & 5G/6G Core (NET-401)',
-        instructor: isAI ? 'Dr. Elena Rostova' : 'Engr. Marcus Vance',
-        labSandbox: 'A100 GPU Accelerated Cloud Pod #48',
-        liveMeeting: 'https://meet.jit.si/NGNTC-AI-301-KafkaRust-Lab',
-        meetingPlatform: 'Jitsi Meet (Free Open Source)',
-        accessDuration: 'Full Semester (120 Days Access)',
-        creditsAssigned: 15
-      };
+    try {
+      const payload = await apiRequest('/invites/validate', {
+        method: 'POST',
+        body: JSON.stringify({ inviteCode: inviteInput.trim() }),
+      });
 
       setUnlockedPayload(payload);
       setStatus('success');
       if (onJoinSuccess) onJoinSuccess(payload);
-    }, 1200);
+    } catch (err) {
+      setStatus('error');
+      setErrorMsg(err.message || 'Unable to validate invitation link.');
+    }
   };
 
   const handleApplyPreset = (code) => {
-    setInviteInput(`https://ngntc.edu/join?code=${code}`);
+    setInviteInput(`${window.location.origin}/?code=${code}`);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="relative w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-2xl space-y-6">
-        
-        {/* Close Button */}
         <button
-          onClick={onClose}
-          className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+          onClick={() => {
+            setStatus('idle');
+            setErrorMsg('');
+            onClose();
+          }}
+          className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
-        {/* Modal Header */}
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800 text-cyan-400 text-xs font-mono">
             <Link2 className="w-3.5 h-3.5" />
@@ -82,26 +78,30 @@ export default function JoinLinkModal({ isOpen, onClose, onJoinSuccess }) {
 
         {status !== 'success' ? (
           <form onSubmit={handleValidateJoin} className="space-y-4">
+            {errorMsg && (
+              <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-mono font-bold text-slate-300 mb-2">
                 Paste Joining URL or Invitation Token:
               </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={inviteInput}
-                  onChange={(e) => setInviteInput(e.target.value)}
-                  placeholder="https://ngntc.edu/join?code=NGN-AI-2026-ALPHA"
-                  className="w-full px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-xs sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono transition-colors"
-                  required
-                />
-              </div>
+              <input
+                type="text"
+                value={inviteInput}
+                onChange={(e) => setInviteInput(e.target.value)}
+                placeholder="https://ngntc.edu/?code=NGN-AI-2026-ALPHA"
+                className="w-full px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-xs sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono transition-colors"
+                required
+              />
             </div>
 
-            {/* Quick Presets for Demo */}
             <div className="space-y-2">
               <span className="text-[11px] font-mono text-slate-500 block">
-                Quick Test Invite Links:
+                Sample Cohort Invitation Links:
               </span>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -137,7 +137,6 @@ export default function JoinLinkModal({ isOpen, onClose, onJoinSuccess }) {
             </button>
           </form>
         ) : (
-          /* Success Screen with Unlocked Assigned Resources */
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-800 text-emerald-400 flex items-center gap-3">
               <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
@@ -147,7 +146,6 @@ export default function JoinLinkModal({ isOpen, onClose, onJoinSuccess }) {
               </div>
             </div>
 
-            {/* Unlocked Details */}
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 font-mono text-xs">
               <div className="flex justify-between text-slate-400">
                 <span>Curriculum Track:</span>
@@ -173,7 +171,7 @@ export default function JoinLinkModal({ isOpen, onClose, onJoinSuccess }) {
 
             <div className="flex gap-3">
               <a
-                href={unlockedPayload.liveMeeting}
+                href={unlockedPayload.meetingUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs text-center flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-950"
@@ -182,15 +180,17 @@ export default function JoinLinkModal({ isOpen, onClose, onJoinSuccess }) {
                 <span>Launch Free Class Meeting</span>
               </a>
               <button
-                onClick={onClose}
+                onClick={() => {
+                  setStatus('idle');
+                  onClose();
+                }}
                 className="flex-1 py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs text-center cursor-pointer"
               >
-                <span>Go to My Dashboard</span>
+                <span>Go to My Assigned Resources</span>
               </button>
             </div>
           </div>
         )}
-
       </div>
     </div>
   );

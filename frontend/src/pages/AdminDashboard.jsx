@@ -1,76 +1,59 @@
-import React, { useState } from 'react';
-import { 
-  Users, 
-  Briefcase, 
-  CreditCard, 
-  Send, 
-  Award, 
-  ShieldCheck, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Clock, 
-  Calendar, 
-  Search, 
-  Filter, 
-  Lock, 
-  Unlock, 
-  Mail, 
-  FileCheck, 
-  DollarSign, 
-  Sparkles, 
-  ArrowRight, 
-  ExternalLink,
-  Edit3,
-  RefreshCw,
+import React, { useState, useEffect } from 'react';
+import {
+  Users,
+  Briefcase,
+  CreditCard,
+  Send,
+  Award,
+  ShieldCheck,
+  CheckCircle2,
+  Clock,
+  Calendar,
+  Search,
+  Mail,
+  Sparkles,
   Sliders,
-  Check,
   X,
   Layers,
   Cpu,
   Radio,
-  FileText
+  FileText,
+  RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
-import { 
-  INITIAL_STUDENTS_LIST, 
-  INITIAL_TRAINERS_LIST, 
-  INITIAL_PAYMENTS_LIST, 
+import {
+  INITIAL_STUDENTS_LIST,
+  INITIAL_TRAINERS_LIST,
+  INITIAL_PAYMENTS_LIST,
   INITIAL_EMAIL_DISPATCH_LOGS,
-  CURRENT_ADMIN
+  CURRENT_ADMIN,
 } from '../data/mockData';
+import { apiRequest } from '../lib/api';
 
-export default function AdminDashboard({ onUpdateStudentAccess }) {
-  const [activeTab, setActiveTab] = useState('students'); // 'students' | 'trainers' | 'payments' | 'notifications'
-  
-  // Data States
+export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
+  const [activeTab, setActiveTab] = useState('students');
   const [students, setStudents] = useState(INITIAL_STUDENTS_LIST);
   const [trainers, setTrainers] = useState(INITIAL_TRAINERS_LIST);
   const [payments, setPayments] = useState(INITIAL_PAYMENTS_LIST);
   const [emailLogs, setEmailLogs] = useState(INITIAL_EMAIL_DISPATCH_LOGS);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  // Filters
   const [studentSearch, setStudentSearch] = useState('');
-  const [paymentFilter, setPaymentFilter] = useState('All'); // 'All' | 'Paid' | 'Pending' | 'Overdue'
-
-  // Access Control Modal State
+  const [paymentFilter, setPaymentFilter] = useState('All');
   const [selectedStudentForAccess, setSelectedStudentForAccess] = useState(null);
-
-  // Payment Due Extension Modal State
   const [selectedPaymentForExtension, setSelectedPaymentForExtension] = useState(null);
   const [extensionDays, setExtensionDays] = useState(7);
 
-  // Broadcast & Email Announcement State
   const [broadcastForm, setBroadcastForm] = useState({
-    audience: 'all-students', // 'all-students' | 'all-trainers' | 'everyone'
+    audience: 'all-students',
     subject: 'Platform Update: New Autonomous AIOps Lab Sandboxes Deployed',
     message: 'We have updated the cloud GPU cluster with PyTorch 2.4 and Kafka 3.8 line-rate streaming pipelines. Check your assigned resources.',
-    priority: 'Normal'
+    priority: 'Normal',
   });
 
-  // Automated Scheduler Toggle States
   const [autoPaymentReminders, setAutoPaymentReminders] = useState(true);
-  const [autoCertNotifications, setAutoCertNotifications] = useState(true);
-
-  // Toast alert feedback
+  const [autoCertNotifications] = useState(true);
   const [toastMessage, setToastMessage] = useState(null);
 
   const showToast = (msg) => {
@@ -78,247 +61,229 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // --- ACTIONS ---
-
-  // 1. Toggle Student Resource Access
-  const handleToggleAccessOption = (studentId, optionKey) => {
-    setStudents(prev => prev.map(s => {
-      if (s.id === studentId) {
-        const updatedOptions = {
-          ...s.accessOptions,
-          [optionKey]: !s.accessOptions[optionKey]
-        };
-        if (onUpdateStudentAccess) {
-          onUpdateStudentAccess(studentId, updatedOptions);
-        }
-        return {
-          ...s,
-          accessOptions: updatedOptions
-        };
-      }
-      return s;
-    }));
-
-    if (selectedStudentForAccess && selectedStudentForAccess.id === studentId) {
-      setSelectedStudentForAccess(prev => ({
-        ...prev,
-        accessOptions: {
-          ...prev.accessOptions,
-          [optionKey]: !prev.accessOptions[optionKey]
-        }
-      }));
+  const fetchOverview = async () => {
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const data = await apiRequest('/admin/overview');
+      if (Array.isArray(data.students)) setStudents(data.students);
+      if (Array.isArray(data.trainers)) setTrainers(data.trainers);
+      if (Array.isArray(data.payments)) setPayments(data.payments);
+      if (Array.isArray(data.emailLogs)) setEmailLogs(data.emailLogs);
+    } catch (err) {
+      setErrorMsg(err.message || 'Sign in as Master Admin to manage live data.');
+    } finally {
+      setLoading(false);
     }
-
-    showToast(`Permissions updated: ${optionKey} status changed.`);
   };
 
-  // 2. Extend Payment Due Date (Increase Pay Time)
-  const handleExtendDueDate = (e) => {
+  useEffect(() => {
+    fetchOverview();
+  }, [currentUser?.id]);
+
+  const handleToggleAccessOption = async (studentId, optionKey) => {
+    const target = students.find((s) => s.id === studentId);
+    if (!target) return;
+
+    const updatedOptions = {
+      ...target.accessOptions,
+      [optionKey]: !target.accessOptions[optionKey],
+    };
+
+    try {
+      await apiRequest('/admin/students/access-options', {
+        method: 'POST',
+        body: JSON.stringify({ studentId, accessOptions: updatedOptions }),
+      });
+
+      setStudents((prev) =>
+        prev.map((s) => (s.id === studentId ? { ...s, accessOptions: updatedOptions } : s))
+      );
+      if (selectedStudentForAccess?.id === studentId) {
+        setSelectedStudentForAccess((prev) => ({ ...prev, accessOptions: updatedOptions }));
+      }
+      if (onUpdateStudentAccess) {
+        onUpdateStudentAccess(studentId, updatedOptions);
+      }
+      showToast(`Permissions saved to database: ${optionKey} updated.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  };
+
+  const handleExtendDueDate = async (e) => {
     e.preventDefault();
     if (!selectedPaymentForExtension) return;
 
-    const currentDue = new Date(selectedPaymentForExtension.dueDate);
-    currentDue.setDate(currentDue.getDate() + parseInt(extensionDays, 10));
-    const newDueDateString = currentDue.toISOString().slice(0, 10);
+    try {
+      const data = await apiRequest('/admin/payments/extend-due', {
+        method: 'POST',
+        body: JSON.stringify({
+          invoiceId: selectedPaymentForExtension.invoiceId,
+          extensionDays,
+        }),
+      });
 
-    setPayments(prev => prev.map(p => {
-      if (p.invoiceId === selectedPaymentForExtension.invoiceId) {
-        return {
-          ...p,
-          dueDate: newDueDateString,
-          status: 'Pending' // Reset from overdue to pending with extended time
-        };
-      }
-      return p;
-    }));
+      setPayments((prev) =>
+        prev.map((p) =>
+          p.invoiceId === selectedPaymentForExtension.invoiceId
+            ? { ...p, dueDate: data.revisedDueDate, status: 'Pending' }
+            : p
+        )
+      );
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === selectedPaymentForExtension.studentId
+            ? { ...s, dueDate: data.revisedDueDate, paymentStatus: 'Pending' }
+            : s
+        )
+      );
+      if (data.emailLog) setEmailLogs((prev) => [data.emailLog, ...prev]);
 
-    // Also update student's record
-    setStudents(prev => prev.map(s => {
-      if (s.id === selectedPaymentForExtension.studentId) {
-        return {
-          ...s,
-          dueDate: newDueDateString,
-          paymentStatus: 'Pending'
-        };
-      }
-      return s;
-    }));
-
-    // Record automated email notification of extension
-    const newLog = {
-      id: `EML-${Date.now().toString().slice(-3)}`,
-      recipient: selectedPaymentForExtension.studentEmail,
-      recipientName: selectedPaymentForExtension.studentName,
-      type: 'payment-reminder',
-      subject: `Notice: Payment Due Date Extended to ${newDueDateString} (+${extensionDays} Days)`,
-      time: 'Just now',
-      status: 'Delivered (250 OK)',
-      provider: 'AWS SES / SendGrid'
-    };
-    setEmailLogs(prev => [newLog, ...prev]);
-
-    showToast(`Payment due date extended by +${extensionDays} days. Email notification dispatched.`);
-    setSelectedPaymentForExtension(null);
+      showToast(`Due date extended by +${extensionDays} days. Notification sent.`);
+      setSelectedPaymentForExtension(null);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
   };
 
-  // 3. Manually Mark Invoice as Paid
-  const handleMarkAsPaid = (invoiceId) => {
-    const pmt = payments.find(p => p.invoiceId === invoiceId);
+  const handleMarkAsPaid = async (invoiceId) => {
+    const pmt = payments.find((p) => p.invoiceId === invoiceId);
     if (!pmt) return;
 
-    setPayments(prev => prev.map(p => {
-      if (p.invoiceId === invoiceId) {
-        return {
-          ...p,
-          status: 'Paid',
-          paidDate: new Date().toISOString().slice(0, 10)
-        };
-      }
-      return p;
-    }));
+    try {
+      const data = await apiRequest('/admin/payments/mark-paid', {
+        method: 'POST',
+        body: JSON.stringify({ invoiceId }),
+      });
 
-    // Unlock student access options automatically upon payment
-    setStudents(prev => prev.map(s => {
-      if (s.id === pmt.studentId) {
-        return {
-          ...s,
-          paymentStatus: 'Paid',
-          dueAmount: '$0',
-          accessOptions: {
-            gpuSandbox: true,
-            p4SwitchLab: true,
-            videoVault: true,
-            examVouchers: true,
-            downloadVault: true
-          }
-        };
-      }
-      return s;
-    }));
-
-    // Add receipt email to log
-    const newLog = {
-      id: `EML-${Date.now().toString().slice(-3)}`,
-      recipient: pmt.studentEmail,
-      recipientName: pmt.studentName,
-      type: 'payment-reminder',
-      subject: `Payment Receipt Confirmed: Invoice ${invoiceId} Marked Paid`,
-      time: 'Just now',
-      status: 'Delivered (250 OK)',
-      provider: 'AWS SES / SendGrid'
-    };
-    setEmailLogs(prev => [newLog, ...prev]);
-
-    showToast(`Invoice ${invoiceId} marked as Paid. Full student resources unlocked.`);
+      setPayments((prev) =>
+        prev.map((p) => (p.invoiceId === invoiceId ? { ...p, status: 'Paid', paidDate: data.paidDate } : p))
+      );
+      const fullAccess = {
+        gpuSandbox: true,
+        p4SwitchLab: true,
+        videoVault: true,
+        examVouchers: true,
+        downloadVault: true,
+      };
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === pmt.studentId ? { ...s, paymentStatus: 'Paid', dueAmount: '$0', accessOptions: fullAccess } : s
+        )
+      );
+      if (data.emailLog) setEmailLogs((prev) => [data.emailLog, ...prev]);
+      showToast(`Invoice ${invoiceId} settled. Student resources unlocked.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
   };
 
-  // 4. Manually Send Payment Due Reminder
-  const handleSendPaymentReminder = (payment) => {
-    setPayments(prev => prev.map(p => {
-      if (p.invoiceId === payment.invoiceId) {
-        return { ...p, remindersSent: p.remindersSent + 1 };
-      }
-      return p;
-    }));
-
-    const newLog = {
-      id: `EML-${Date.now().toString().slice(-3)}`,
-      recipient: payment.studentEmail,
-      recipientName: payment.studentName,
-      type: 'payment-reminder',
-      subject: `Payment Reminder: Tuition Due for ${payment.courseCode} (${payment.amount})`,
-      time: 'Just now',
-      status: 'Delivered (250 OK)',
-      provider: 'AWS SES / SendGrid'
-    };
-    setEmailLogs(prev => [newLog, ...prev]);
-
-    showToast(`Payment reminder dispatched to ${payment.studentEmail}.`);
+  const handleSendPaymentReminder = async (payment) => {
+    try {
+      const data = await apiRequest('/admin/payments/remind', {
+        method: 'POST',
+        body: JSON.stringify({ invoiceId: payment.invoiceId }),
+      });
+      setPayments((prev) =>
+        prev.map((p) => (p.invoiceId === payment.invoiceId ? { ...p, remindersSent: p.remindersSent + 1 } : p))
+      );
+      if (data.emailLog) setEmailLogs((prev) => [data.emailLog, ...prev]);
+      showToast(`Payment reminder sent to ${payment.studentEmail}.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
   };
 
-  // 5. Send Broadcast Update Information
-  const handleSendBroadcast = (e) => {
+  const handleBulkSweepReminders = async () => {
+    try {
+      const data = await apiRequest('/admin/payments/remind', {
+        method: 'POST',
+        body: JSON.stringify({ sweepAll: true }),
+      });
+      await fetchOverview();
+      showToast(`Bulk sweep executed: ${data.remindersDispatched || 0} reminders dispatched.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  };
+
+  const handleSendBroadcast = async (e) => {
     e.preventDefault();
-    const count = broadcastForm.audience === 'all-students' 
-      ? students.length 
-      : broadcastForm.audience === 'all-trainers' 
-      ? trainers.length 
-      : students.length + trainers.length;
-
-    const newLog = {
-      id: `EML-${Date.now().toString().slice(-3)}`,
-      recipient: `${broadcastForm.audience}@ngntc.edu (${count} recipients)`,
-      recipientName: `All Registered ${broadcastForm.audience.replace('all-', '').toUpperCase()}`,
-      type: 'broadcast',
-      subject: broadcastForm.subject,
-      time: 'Just now',
-      status: 'Delivered (100% Success)',
-      provider: 'AWS SES Broadcast Queue'
-    };
-
-    setEmailLogs(prev => [newLog, ...prev]);
-    showToast(`Broadcast sent to ${count} registered email addresses.`);
+    try {
+      const data = await apiRequest('/admin/broadcast', {
+        method: 'POST',
+        body: JSON.stringify(broadcastForm),
+      });
+      if (data.emailLog) setEmailLogs((prev) => [data.emailLog, ...prev]);
+      showToast(`Broadcast dispatched to ${data.sentCount} registered email addresses.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
   };
 
-  // 6. Send Course Completion & Certification Notification
-  const handleSendCertNotification = (student) => {
-    const certTitle = student.certificationsEarned.length > 0 
-      ? student.certificationsEarned[0] 
+  const handleSendCertNotification = async (student) => {
+    const certTitle = student.certificationsEarned?.length > 0
+      ? student.certificationsEarned[0]
       : 'NGNTC Certified Next-Gen Network Architect (NGN-CNA)';
-
-    const newLog = {
-      id: `EML-${Date.now().toString().slice(-3)}`,
-      recipient: student.email,
-      recipientName: student.name,
-      type: 'certification',
-      subject: `Official Credential Issued: ${certTitle} (${student.id})`,
-      time: 'Just now',
-      status: 'Delivered (250 OK)',
-      provider: 'AWS SES / SendGrid'
-    };
-
-    setEmailLogs(prev => [newLog, ...prev]);
-    showToast(`Certification email with verification hash sent to ${student.email}.`);
+    try {
+      const data = await apiRequest('/admin/notifications/certification', {
+        method: 'POST',
+        body: JSON.stringify({ studentId: student.id, certificationTitle: certTitle }),
+      });
+      if (data.emailLog) setEmailLogs((prev) => [data.emailLog, ...prev]);
+      showToast(`Certification email sent to ${student.email}.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
   };
 
-  // Filtered Students & Payments
-  const filteredStudents = students.filter(s => 
-    s.name.toLowerCase().includes(studentSearch.toLowerCase()) ||
-    s.email.toLowerCase().includes(studentSearch.toLowerCase()) ||
-    s.id.toLowerCase().includes(studentSearch.toLowerCase())
+  const filteredStudents = students.filter(
+    (s) =>
+      s.name.toLowerCase().includes(studentSearch.toLowerCase()) ||
+      s.email.toLowerCase().includes(studentSearch.toLowerCase()) ||
+      s.id.toLowerCase().includes(studentSearch.toLowerCase())
   );
 
-  const filteredPayments = payments.filter(p => {
-    if (paymentFilter === 'All') return true;
-    return p.status === paymentFilter;
-  });
+  const filteredPayments = payments.filter((p) => (paymentFilter === 'All' ? true : p.status === paymentFilter));
 
   const totalRevenue = payments
-    .filter(p => p.status === 'Paid')
-    .reduce((acc, p) => acc + parseInt(p.amount.replace('$', ''), 10), 0);
+    .filter((p) => p.status === 'Paid')
+    .reduce((acc, p) => acc + parseInt(String(p.amount).replace('$', ''), 10), 0);
 
   const pendingAmount = payments
-    .filter(p => p.status !== 'Paid')
-    .reduce((acc, p) => acc + parseInt(p.amount.replace('$', ''), 10), 0);
+    .filter((p) => p.status !== 'Paid')
+    .reduce((acc, p) => acc + parseInt(String(p.amount).replace('$', ''), 10), 0);
+
+  const adminDisplay = currentUser?.role === 'admin' ? currentUser : CURRENT_ADMIN;
 
   return (
     <div className="space-y-6">
-      
-      {/* Toast Alert */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-xl bg-cyan-950 border border-cyan-500 text-cyan-200 text-xs font-mono shadow-2xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom-5">
+        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-xl bg-cyan-950 border border-cyan-500 text-cyan-200 text-xs font-mono shadow-2xl flex items-center gap-3">
           <CheckCircle2 className="w-5 h-5 text-cyan-400 flex-shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Header Banner */}
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-300 text-xs font-mono flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={fetchOverview} className="px-3 py-1 rounded-lg bg-rose-900/60 hover:bg-rose-800 cursor-pointer">
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="p-6 sm:p-8 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900 to-cyan-950/40 border border-cyan-500/20 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
           <div className="relative">
             <img
-              src={CURRENT_ADMIN.avatar}
-              alt={CURRENT_ADMIN.name}
+              src={adminDisplay.avatar}
+              alt={adminDisplay.name}
               className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover ring-2 ring-cyan-500/50 shadow-2xl"
             />
             <span className="absolute -bottom-1 -right-1 p-1 bg-cyan-500 rounded-lg text-slate-950 font-bold" title="Chancellor Clear">
@@ -336,17 +301,19 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
               </span>
             </div>
             <p className="text-xs sm:text-sm text-cyan-300 font-medium">
-              {CURRENT_ADMIN.name} • {CURRENT_ADMIN.title}
+              {adminDisplay.name} • {adminDisplay.title || 'Director of Operations'}
             </p>
             <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-400 pt-1">
-              <span>Security: {CURRENT_ADMIN.securityClearance}</span>
+              <span>Clearance: Level-5 Master Superadmin</span>
               <span>•</span>
-              <span className="text-emerald-400">System Nominal (1M Concurrency Ready)</span>
+              <button onClick={fetchOverview} className="text-cyan-400 hover:underline flex items-center gap-1 cursor-pointer">
+                <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+                <span>Sync Live DB</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Tab Selector */}
         <div className="flex flex-wrap items-center gap-1 bg-slate-950/80 p-1.5 rounded-xl border border-slate-800 text-xs font-semibold">
           <button
             onClick={() => setActiveTab('students')}
@@ -390,12 +357,11 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         </div>
       </div>
 
-      {/* KPI Stats Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 font-mono">
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
           <span className="text-[10px] uppercase text-slate-500 block">Total Students</span>
           <span className="text-xl font-bold text-white">{students.length}</span>
-          <span className="text-[10px] text-cyan-400 block mt-0.5">482 in Active Cohort</span>
+          <span className="text-[10px] text-cyan-400 block mt-0.5">Live DB Synced</span>
         </div>
 
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
@@ -413,7 +379,9 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         <div className="p-4 rounded-xl bg-slate-900 border border-rose-500/30">
           <span className="text-[10px] uppercase text-slate-500 block">Pending / Overdue</span>
           <span className="text-xl font-bold text-rose-400">${pendingAmount.toLocaleString()}</span>
-          <span className="text-[10px] text-rose-300 block mt-0.5">3 Outstanding Invoices</span>
+          <span className="text-[10px] text-rose-300 block mt-0.5">
+            {payments.filter((p) => p.status !== 'Paid').length} Outstanding
+          </span>
         </div>
 
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
@@ -427,15 +395,12 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
           <span className="text-[10px] uppercase text-slate-500 block">Cert Auto-Dispatch</span>
           <span className={`text-xl font-bold ${autoCertNotifications ? 'text-cyan-400' : 'text-slate-400'}`}>
-            {autoCertNotifications ? 'ENABLED' : 'MANUAL'}
+            ENABLED
           </span>
           <span className="text-[10px] text-slate-400 block mt-0.5">Instant on Exam Pass</span>
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* TAB 1: STUDENTS MANAGEMENT & GRANULAR ACCESS CONTROL                      */}
-      {/* ========================================================================= */}
       {activeTab === 'students' && (
         <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -445,7 +410,7 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 Student Roster &amp; Resource Access Governance
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Grant or restrict access to GPU Cloud Sandboxes, P4 Hardware Switch Labs, Video Lectures, and Exam Vouchers as per demand.
+                Grant or restrict access to GPU Cloud Sandboxes, P4 Hardware Switch Labs, Video Lectures, and Exam Vouchers.
               </p>
             </div>
 
@@ -461,7 +426,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
             </div>
           </div>
 
-          {/* Students Table */}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-950 text-slate-400 uppercase font-mono text-[10px] border-b border-slate-800">
@@ -476,7 +440,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
               <tbody className="divide-y divide-slate-800">
                 {filteredStudents.map((std) => (
                   <tr key={std.id} className="hover:bg-slate-800/40 transition-colors">
-                    {/* Student Info */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
                         <img
@@ -499,65 +462,49 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                       </div>
                     </td>
 
-                    {/* Track */}
                     <td className="py-3.5 px-4">
                       <span className="text-slate-200 font-medium block truncate max-w-xs">{std.enrolledTrack}</span>
                       <span className="text-[10px] font-mono text-slate-500">{std.batch} • Joined {std.registeredDate}</span>
                     </td>
 
-                    {/* Payment Status */}
                     <td className="py-3.5 px-4">
                       <div className="space-y-0.5 font-mono">
-                        <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
-                          std.paymentStatus === 'Paid'
-                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                            : std.paymentStatus === 'Pending'
-                            ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                            : 'bg-rose-950 text-rose-400 border border-rose-800'
-                        }`}>
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
+                            std.paymentStatus === 'Paid'
+                              ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                              : std.paymentStatus === 'Pending'
+                              ? 'bg-amber-950 text-amber-400 border border-amber-800'
+                              : 'bg-rose-950 text-rose-400 border border-rose-800'
+                          }`}
+                        >
                           {std.paymentStatus}
                         </span>
                         {std.paymentStatus !== 'Paid' && (
-                          <span className="text-[10px] text-slate-400 block">Due: {std.dueAmount} by {std.dueDate}</span>
+                          <span className="text-[10px] text-slate-400 block">
+                            Due: {std.dueAmount} by {std.dueDate}
+                          </span>
                         )}
                       </div>
                     </td>
 
-                    {/* Defined Access Options Pills */}
                     <td className="py-3.5 px-4">
                       <div className="flex flex-wrap gap-1 max-w-xs font-mono text-[9px]">
-                        <span className={`px-1.5 py-0.5 rounded border ${
-                          std.accessOptions.gpuSandbox 
-                            ? 'bg-cyan-950 text-cyan-300 border-cyan-800' 
-                            : 'bg-slate-950 text-slate-600 border-slate-800 line-through'
-                        }`}>
+                        <span className={`px-1.5 py-0.5 rounded border ${std.accessOptions.gpuSandbox ? 'bg-cyan-950 text-cyan-300 border-cyan-800' : 'bg-slate-950 text-slate-600 border-slate-800 line-through'}`}>
                           GPU Sandbox
                         </span>
-                        <span className={`px-1.5 py-0.5 rounded border ${
-                          std.accessOptions.p4SwitchLab 
-                            ? 'bg-cyan-950 text-cyan-300 border-cyan-800' 
-                            : 'bg-slate-950 text-slate-600 border-slate-800 line-through'
-                        }`}>
+                        <span className={`px-1.5 py-0.5 rounded border ${std.accessOptions.p4SwitchLab ? 'bg-cyan-950 text-cyan-300 border-cyan-800' : 'bg-slate-950 text-slate-600 border-slate-800 line-through'}`}>
                           P4 Lab
                         </span>
-                        <span className={`px-1.5 py-0.5 rounded border ${
-                          std.accessOptions.videoVault 
-                            ? 'bg-purple-950 text-purple-300 border-purple-800' 
-                            : 'bg-slate-950 text-slate-600 border-slate-800 line-through'
-                        }`}>
+                        <span className={`px-1.5 py-0.5 rounded border ${std.accessOptions.videoVault ? 'bg-purple-950 text-purple-300 border-purple-800' : 'bg-slate-950 text-slate-600 border-slate-800 line-through'}`}>
                           Video Vault
                         </span>
-                        <span className={`px-1.5 py-0.5 rounded border ${
-                          std.accessOptions.examVouchers 
-                            ? 'bg-emerald-950 text-emerald-300 border-emerald-800' 
-                            : 'bg-slate-950 text-slate-600 border-slate-800 line-through'
-                        }`}>
+                        <span className={`px-1.5 py-0.5 rounded border ${std.accessOptions.examVouchers ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-slate-950 text-slate-600 border-slate-800 line-through'}`}>
                           Exam Vouchers
                         </span>
                       </div>
                     </td>
 
-                    {/* Actions */}
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-2">
                         <button
@@ -586,9 +533,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* TAB 2: FACULTY & TRAINER MANAGEMENT                                       */}
-      {/* ========================================================================= */}
       {activeTab === 'trainers' && (
         <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -602,11 +546,14 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
               </p>
             </div>
             <button
-              onClick={() => showToast("Faculty invitation link generated: https://ngntc.edu/join-faculty?token=TRN-2026")}
+              onClick={() => {
+                navigator.clipboard?.writeText(`${window.location.origin}/?code=FACULTY-INVITE-2026`);
+                showToast('Faculty invitation link copied to clipboard.');
+              }}
               className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Invite New Faculty Lead</span>
+              <span>Copy Faculty Invite Link</span>
             </button>
           </div>
 
@@ -615,11 +562,7 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
               <div key={trn.id} className="p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-3.5">
-                    <img
-                      src={trn.avatar}
-                      alt={trn.name}
-                      className="w-12 h-12 rounded-xl object-cover ring-2 ring-purple-500/40"
-                    />
+                    <img src={trn.avatar} alt={trn.name} className="w-12 h-12 rounded-xl object-cover ring-2 ring-purple-500/40" />
                     <div>
                       <h3 className="text-sm font-bold text-white">{trn.name}</h3>
                       <p className="text-xs text-purple-300 font-mono">{trn.id}</p>
@@ -638,25 +581,26 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                   </div>
                   <div className="flex justify-between text-slate-400">
                     <span>Students Trained:</span>
-                    <span className="text-cyan-400 font-bold">{trn.studentsTrained.toLocaleString()}</span>
+                    <span className="text-cyan-400 font-bold">{Number(trn.studentsTrained || 0).toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between text-slate-400">
                     <span>Assigned Courses:</span>
-                    <span className="text-slate-200">{trn.assignedCourses.join(', ')}</span>
+                    <span className="text-slate-200">{(trn.assignedCourses || []).join(', ')}</span>
                   </div>
                 </div>
 
                 <div className="pt-2 flex items-center justify-between border-t border-slate-800 text-xs">
                   <span className="text-amber-400 font-mono text-[11px]">★ {trn.rating} Student Rating</span>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => showToast(`Faculty update notification dispatched to ${trn.email}`)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs flex items-center gap-1 cursor-pointer"
-                    >
-                      <Mail className="w-3 h-3 text-cyan-400" />
-                      <span>Contact Lead</span>
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => {
+                      setBroadcastForm((prev) => ({ ...prev, audience: 'all-trainers', subject: `Direct Message for ${trn.name}` }));
+                      setActiveTab('notifications');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs flex items-center gap-1 cursor-pointer"
+                  >
+                    <Mail className="w-3 h-3 text-cyan-400" />
+                    <span>Message Faculty</span>
+                  </button>
                 </div>
               </div>
             ))}
@@ -664,12 +608,8 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* TAB 3: FINANCIALS, DUE NOTIFICATIONS & DUE EXTENSION                     */}
-      {/* ========================================================================= */}
       {activeTab === 'payments' && (
         <div className="space-y-6">
-          {/* Top Automated Reminder Controls */}
           <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
@@ -679,7 +619,7 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 </h3>
               </div>
               <p className="text-xs text-slate-400">
-                Automatically scans for tuition fees approaching due date (3 days prior) and triggers email notifications to student's registered email.
+                Scans daily at 09:00 AM for tuition fees approaching due date or overdue, dispatching reminders to registered emails.
               </p>
             </div>
 
@@ -687,12 +627,10 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
               <button
                 onClick={() => {
                   setAutoPaymentReminders(!autoPaymentReminders);
-                  showToast(autoPaymentReminders ? "Automated payment reminder daemon paused." : "Automated payment reminder daemon activated.");
+                  showToast(autoPaymentReminders ? 'Automated reminder cron paused.' : 'Automated reminder cron active.');
                 }}
                 className={`px-4 py-2 rounded-xl border text-xs font-mono font-bold flex items-center gap-2 transition-all cursor-pointer ${
-                  autoPaymentReminders
-                    ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                  autoPaymentReminders ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-slate-800 text-slate-400 border-slate-700'
                 }`}
               >
                 <Clock className="w-3.5 h-3.5" />
@@ -700,11 +638,7 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
               </button>
 
               <button
-                onClick={() => {
-                  // Trigger immediate manual sweep
-                  payments.filter(p => p.status !== 'Paid').forEach(p => handleSendPaymentReminder(p));
-                  showToast("Bulk sweep executed: Reminders sent to all pending/overdue invoices.");
-                }}
+                onClick={handleBulkSweepReminders}
                 className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold font-mono flex items-center gap-2 cursor-pointer shadow transition-all"
               >
                 <Send className="w-3.5 h-3.5" />
@@ -713,7 +647,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
             </div>
           </div>
 
-          {/* Payments List Table */}
           <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <h2 className="text-sm font-mono font-bold uppercase tracking-wider text-white flex items-center gap-2">
@@ -721,16 +654,13 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 Tuition Transactions, Dues &amp; Invoices
               </h2>
 
-              {/* Status Filter */}
               <div className="flex items-center gap-2">
-                {['All', 'Paid', 'Pending', 'Overdue'].map(st => (
+                {['All', 'Paid', 'Pending', 'Overdue'].map((st) => (
                   <button
                     key={st}
                     onClick={() => setPaymentFilter(st)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                      paymentFilter === st
-                        ? 'bg-cyan-500 text-slate-950'
-                        : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
+                      paymentFilter === st ? 'bg-cyan-500 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
                     }`}
                   >
                     {st}
@@ -764,21 +694,19 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                         <span className="text-emerald-400 font-bold text-sm">{pmt.amount}</span>
                       </td>
                       <td className="py-3.5 px-4 font-mono">
-                        <span className={pmt.status === 'Overdue' ? 'text-rose-400 font-bold' : 'text-slate-300'}>
-                          {pmt.dueDate}
-                        </span>
-                        {pmt.status === 'Overdue' && (
-                          <span className="text-[10px] text-rose-400 block font-bold">● OVERDUE</span>
-                        )}
+                        <span className={pmt.status === 'Overdue' ? 'text-rose-400 font-bold' : 'text-slate-300'}>{pmt.dueDate}</span>
+                        {pmt.status === 'Overdue' && <span className="text-[10px] text-rose-400 block font-bold">● OVERDUE</span>}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                          pmt.status === 'Paid'
-                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                            : pmt.status === 'Pending'
-                            ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                            : 'bg-rose-950 text-rose-400 border border-rose-800'
-                        }`}>
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                            pmt.status === 'Paid'
+                              ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                              : pmt.status === 'Pending'
+                              ? 'bg-amber-950 text-amber-400 border border-amber-800'
+                              : 'bg-rose-950 text-rose-400 border border-rose-800'
+                          }`}
+                        >
                           {pmt.status}
                         </span>
                         <span className="text-[10px] font-mono text-slate-400 block mt-0.5">
@@ -786,31 +714,25 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                         </span>
                       </td>
 
-                      {/* Financial Action Options */}
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-2 font-mono text-[11px]">
                           {pmt.status !== 'Paid' ? (
                             <>
                               <button
                                 onClick={() => handleSendPaymentReminder(pmt)}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 cursor-pointer transition-colors"
-                                title="Send payment due notification to registered email"
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 cursor-pointer"
                               >
                                 Send Reminder
                               </button>
-
                               <button
                                 onClick={() => setSelectedPaymentForExtension(pmt)}
-                                className="px-2.5 py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 cursor-pointer transition-colors"
-                                title="Increase payment pay time / extend due date"
+                                className="px-2.5 py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 cursor-pointer"
                               >
                                 Extend Due Date
                               </button>
-
                               <button
                                 onClick={() => handleMarkAsPaid(pmt.invoiceId)}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 cursor-pointer transition-colors"
-                                title="Manually mark as paid (bank/cash override)"
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 cursor-pointer"
                               >
                                 Mark Paid
                               </button>
@@ -831,13 +753,8 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* TAB 4: BROADCAST INFORMATION & EMAIL NOTIFICATION LOGS                   */}
-      {/* ========================================================================= */}
       {activeTab === 'notifications' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          {/* Left: Compose Broadcast Announcement */}
           <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <h2 className="text-sm font-mono font-bold uppercase tracking-wider text-white flex items-center gap-2">
               <Send className="w-4 h-4 text-cyan-400" />
@@ -857,7 +774,7 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 >
                   <option value="all-students">All Registered Students ({students.length} recipients)</option>
                   <option value="all-trainers">All Faculty Trainers ({trainers.length} recipients)</option>
-                  <option value="everyone">Entire Academy Community (Students + Faculty)</option>
+                  <option value="everyone">Entire Academy Community</option>
                 </select>
               </div>
 
@@ -883,11 +800,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 />
               </div>
 
-              <div className="flex items-center justify-between text-slate-400 font-mono text-[11px]">
-                <span>Priority: High Dispatch</span>
-                <span className="text-emerald-400">AWS SES + Web Push</span>
-              </div>
-
               <button
                 type="submit"
                 className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-cyan-950 transition-all"
@@ -898,7 +810,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
             </form>
           </div>
 
-          {/* Right: Live Dispatched Email Log */}
           <div className="lg:col-span-2 p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <div className="flex items-center justify-between">
               <div>
@@ -907,12 +818,11 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                   Live Registered Email Dispatch Logs
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Audit trail of payment due alerts, course completion emails, and broadcast updates.
+                  Persisted audit trail of payment alerts, course completion certificates, and announcements.
                 </p>
               </div>
-
               <span className="px-2.5 py-1 rounded-full bg-slate-950 text-slate-300 text-[10px] font-mono border border-slate-800">
-                SMTP Gateway: Healthy (100%)
+                SMTP Audit Log Active
               </span>
             </div>
 
@@ -921,13 +831,15 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 <div key={log.id} className="py-3.5 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between font-mono text-[11px]">
                     <div className="flex items-center gap-2">
-                      <span className={`px-2 py-0.2 rounded text-[9px] font-bold uppercase ${
-                        log.type === 'certification'
-                          ? 'bg-purple-950 text-purple-400 border border-purple-800'
-                          : log.type === 'payment-reminder'
-                          ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                          : 'bg-cyan-950 text-cyan-400 border border-cyan-800'
-                      }`}>
+                      <span
+                        className={`px-2 py-0.2 rounded text-[9px] font-bold uppercase ${
+                          log.type === 'certification'
+                            ? 'bg-purple-950 text-purple-400 border border-purple-800'
+                            : log.type === 'payment-reminder'
+                            ? 'bg-amber-950 text-amber-400 border border-amber-800'
+                            : 'bg-cyan-950 text-cyan-400 border border-cyan-800'
+                        }`}
+                      >
                         {log.type}
                       </span>
                       <span className="text-white font-bold">{log.recipientName}</span>
@@ -951,13 +863,9 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 1: GRANULAR STUDENT ACCESS CONTROL (DEFINED OPTIONS)                */}
-      {/* ========================================================================= */}
       {selectedStudentForAccess && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
           <div className="relative w-full max-w-lg rounded-2xl bg-slate-900 border border-cyan-500/40 p-6 sm:p-7 shadow-2xl space-y-5 text-slate-100">
-            
             <button
               onClick={() => setSelectedStudentForAccess(null)}
               className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
@@ -970,126 +878,43 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 <Sliders className="w-3.5 h-3.5" />
                 <span>Defined Resource Access Governance</span>
               </div>
-              <h3 className="text-lg font-bold text-white">
-                Define Access Options for {selectedStudentForAccess.name}
-              </h3>
+              <h3 className="text-lg font-bold text-white">Define Access Options for {selectedStudentForAccess.name}</h3>
               <p className="text-xs text-slate-400">
-                ID: <span className="font-mono text-cyan-400">{selectedStudentForAccess.id}</span> • Email: {selectedStudentForAccess.email}
+                ID: <span className="font-mono text-cyan-400">{selectedStudentForAccess.id}</span> • {selectedStudentForAccess.email}
               </p>
             </div>
 
-            {/* Toggle Switch Options */}
             <div className="space-y-3 pt-2 font-mono text-xs">
-              
-              {/* Option 1: GPU Sandbox */}
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-purple-400" />
-                    <span className="font-bold text-white">Dedicated GPU Cloud Sandbox</span>
+              {[
+                { key: 'gpuSandbox', label: 'Dedicated GPU Cloud Sandbox', desc: '8x A100 GPU pod allocation', icon: Cpu, color: 'text-purple-400' },
+                { key: 'p4SwitchLab', label: 'P4 BMv2 Virtual Switch Appliance', desc: 'Hardware packet forwarding sandbox', icon: Layers, color: 'text-cyan-400' },
+                { key: 'videoVault', label: '4K DRM Video Lecture Vault', desc: 'Watermarked recorded lectures', icon: Radio, color: 'text-rose-400' },
+                { key: 'examVouchers', label: 'Proctored Certification Exam Vouchers', desc: 'Official NGN-CNA exam attempts', icon: Award, color: 'text-amber-400' },
+                { key: 'downloadVault', label: 'Architecture Blueprints & PCAP Vault', desc: 'AES-256 encrypted manuals', icon: FileText, color: 'text-blue-400' },
+              ].map((opt) => {
+                const Icon = opt.icon;
+                const enabled = selectedStudentForAccess.accessOptions[opt.key];
+                return (
+                  <div key={opt.key} className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Icon className={`w-4 h-4 ${opt.color}`} />
+                        <span className="font-bold text-white">{opt.label}</span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-0.5">{opt.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleAccessOption(selectedStudentForAccess.id, opt.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        enabled ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-500'
+                      }`}
+                    >
+                      {enabled ? 'ENABLED' : 'LOCKED'}
+                    </button>
                   </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">8x A100 GPU pod allocation for AI/LLM models</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleAccessOption(selectedStudentForAccess.id, 'gpuSandbox')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    selectedStudentForAccess.accessOptions.gpuSandbox
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {selectedStudentForAccess.accessOptions.gpuSandbox ? 'ENABLED' : 'LOCKED'}
-                </button>
-              </div>
-
-              {/* Option 2: P4 Switch Lab */}
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-cyan-400" />
-                    <span className="font-bold text-white">P4 BMv2 Virtual Switch Appliance</span>
-                  </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Hardware packet forwarding &amp; eBPF sandbox</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleAccessOption(selectedStudentForAccess.id, 'p4SwitchLab')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    selectedStudentForAccess.accessOptions.p4SwitchLab
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {selectedStudentForAccess.accessOptions.p4SwitchLab ? 'ENABLED' : 'LOCKED'}
-                </button>
-              </div>
-
-              {/* Option 3: Video Lecture Vault */}
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Radio className="w-4 h-4 text-rose-400" />
-                    <span className="font-bold text-white">4K DRM Video Lecture Vault</span>
-                  </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Watermarked recorded lectures and code walk-throughs</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleAccessOption(selectedStudentForAccess.id, 'videoVault')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    selectedStudentForAccess.accessOptions.videoVault
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {selectedStudentForAccess.accessOptions.videoVault ? 'ENABLED' : 'LOCKED'}
-                </button>
-              </div>
-
-              {/* Option 4: Exam Certification Vouchers */}
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Award className="w-4 h-4 text-amber-400" />
-                    <span className="font-bold text-white">Proctored Certification Exam Vouchers</span>
-                  </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Official NGN-CNA &amp; NGN-AIS exam attempts</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleAccessOption(selectedStudentForAccess.id, 'examVouchers')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    selectedStudentForAccess.accessOptions.examVouchers
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {selectedStudentForAccess.accessOptions.examVouchers ? 'ENABLED' : 'LOCKED'}
-                </button>
-              </div>
-
-              {/* Option 5: Architecture Document Downloads */}
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-blue-400" />
-                    <span className="font-bold text-white">Architecture Blueprints &amp; PCAP Vault</span>
-                  </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">AES-256 encrypted manuals and packet captures</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleAccessOption(selectedStudentForAccess.id, 'downloadVault')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    selectedStudentForAccess.accessOptions.downloadVault
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-500'
-                  }`}
-                >
-                  {selectedStudentForAccess.accessOptions.downloadVault ? 'ENABLED' : 'LOCKED'}
-                </button>
-              </div>
+                );
+              })}
             </div>
 
             <button
@@ -1102,13 +927,9 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 2: EXTEND PAYMENT DUE DATE (INCREASE PAY TIME)                      */}
-      {/* ========================================================================= */}
       {selectedPaymentForExtension && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
           <div className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-7 shadow-2xl space-y-5 text-slate-100">
-            
             <button
               onClick={() => setSelectedPaymentForExtension(null)}
               className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
@@ -1121,9 +942,7 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 <Calendar className="w-3.5 h-3.5" />
                 <span>Grace Period &amp; Due Date Extension</span>
               </div>
-              <h3 className="text-lg font-bold text-white">
-                Extend Payment Due Date
-              </h3>
+              <h3 className="text-lg font-bold text-white">Extend Payment Due Date</h3>
               <p className="text-xs text-slate-400">
                 Invoice <strong className="text-white">{selectedPaymentForExtension.invoiceId}</strong> for {selectedPaymentForExtension.studentName}
               </p>
@@ -1144,7 +963,7 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
               <div>
                 <label className="block text-slate-400 mb-1">Select Days to Add:</label>
                 <div className="grid grid-cols-4 gap-2">
-                  {[7, 14, 21, 30].map(days => (
+                  {[7, 14, 21, 30].map((days) => (
                     <button
                       key={days}
                       type="button"
@@ -1161,10 +980,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-cyan-950/60 border border-cyan-800/80 text-[11px] text-cyan-300">
-                ✔ Automatically sends an updated invoice notification to {selectedPaymentForExtension.studentEmail} with the revised due date.
-              </div>
-
               <button
                 type="submit"
                 className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-cyan-500 hover:from-amber-400 hover:to-cyan-400 text-slate-950 font-bold text-xs cursor-pointer shadow-md transition-all"
@@ -1175,7 +990,6 @@ export default function AdminDashboard({ onUpdateStudentAccess }) {
           </div>
         </div>
       )}
-
     </div>
   );
 }

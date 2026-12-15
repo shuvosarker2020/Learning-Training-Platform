@@ -43,3 +43,13 @@ web-build/
 # Temporary / Scratch
 *.tmp
 *.log
+
+# Runtime Databases, Uploaded Files, Backups & SSL Certs
+backend/data/
+backend/storage/
+*.db
+*.db-wal
+*.db-shm
+infra/certbot/conf/
+infra/certbot/www/
+

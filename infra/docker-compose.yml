@@ -1,8 +1,6 @@
-version: '3.8'
-
 services:
   # --------------------------------------------------------------------------
-  # 1. Reverse Proxy & Edge WAF (Nginx Hardened)
+  # 1. Reverse Proxy & Edge WAF (Nginx Hardened, HTTP + Automatic HTTPS)
   # --------------------------------------------------------------------------
   edge-proxy:
     image: nginx:alpine
@@ -11,29 +9,40 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN:-}
+      - SERVER_HOST=${SERVER_HOST:-}
     volumes:
-      - ./nginx/nginx-hardened.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/nginx-hardened.conf:/etc/nginx/templates/nginx-hardened.conf:ro
+      - ./nginx/nginx-ssl.conf.template:/etc/nginx/templates/nginx-ssl.conf.template:ro
+      - ./nginx/docker-entrypoint.sh:/docker-entrypoint-custom.sh:ro
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    entrypoint: ["/bin/sh", "/docker-entrypoint-custom.sh"]
     depends_on:
-      - frontend-web
-      - backend-api
+      frontend-web:
+        condition: service_healthy
+      backend-api:
+        condition: service_healthy
 
   # --------------------------------------------------------------------------
-  # 2. Frontend Web Application (React + Vite + Tailwind)
+  # 2. Frontend Web Application (Optimized Static Nginx Bundle)
   # --------------------------------------------------------------------------
   frontend-web:
     build:
       context: ../frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_ENABLE_DEMO_SWITCHER: ${VITE_ENABLE_DEMO_SWITCHER:-false}
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     container_name: ngntc-frontend
     restart: always
-    ports:
-      - "3000:3000"
-    environment:
-      - NODE_ENV=production
-      - VITE_API_URL=https://api.ngntc.edu
+    expose:
+      - "3000"
 
   # --------------------------------------------------------------------------
-  # 3. Backend API Service (Zero-Trust, RBAC, Signed Streaming)
+  # 3. Backend API Service (Zero-Trust, RBAC, PostgreSQL + Redis + Uploads)
   # --------------------------------------------------------------------------
   backend-api:
     build:
@@ -41,106 +50,139 @@ services:
       dockerfile: Dockerfile
     container_name: ngntc-backend-api
     restart: always
-    ports:
-      - "5000:5000"
+    expose:
+      - "5000"
     environment:
-      - NODE_ENV=production
-      - DB_PRIMARY_HOST=postgres-primary
-      - DB_REPLICA_1_HOST=postgres-replica
-      - REDIS_HOST=redis-cache
-      - JWT_SECRET=ngntc-enterprise-zero-trust-secret-key-9824!
+      NODE_ENV: production
+      PORT: 5000
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
+      SERVE_FRONTEND: "false"
+      JWT_SECRET: ${JWT_SECRET:-ngntc-change-this-in-env-file-for-live-production-2026}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      ENABLE_DEMO_AUTH: ${ENABLE_DEMO_AUTH:-false}
+      ALLOW_DEMO_OAUTH: ${ALLOW_DEMO_OAUTH:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      DB_CLIENT: postgres
+      DB_PRIMARY_HOST: pgbouncer
+      DB_PORT: 6432
+      DB_NAME: ${DB_NAME:-ngntc_enterprise_db}
+      DB_USER: ${DB_USER:-ngntc_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-secret_db_pass}
+      DB_FALLBACK_SQLITE: ${DB_FALLBACK_SQLITE:-false}
+      REDIS_HOST: redis-cache
+      REDIS_PORT: 6379
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-Next Generation Network Training Centre <no-reply@ngntc.edu>}
+    volumes:
+      - upload_storage:/app/storage/uploads
+      - backup_vault:/app/storage/backups
+      - ./db/init.sql:/infra/db/init.sql:ro
     depends_on:
-      - pgbouncer
-      - redis-cache
+      pgbouncer:
+        condition: service_started
+      postgres-primary:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
 
   # --------------------------------------------------------------------------
-  # 4. PgBouncer Connection Pooler (Scales up to 50k - 1M connections)
+  # 4. PgBouncer Connection Pooler (Multiplexes 50,000+ client connections)
   # --------------------------------------------------------------------------
   pgbouncer:
     image: edoburu/pgbouncer:latest
     container_name: ngntc-pgbouncer
     restart: always
-    ports:
-      - "6432:6432"
+    expose:
+      - "6432"
     environment:
-      - DB_HOST=postgres-primary
-      - DB_PORT=5432
-      - DB_USER=ngntc_admin
-      - DB_PASSWORD=secret_db_pass
-      - DB_NAME=ngntc_enterprise_db
-      - POOL_MODE=transaction
-      - MAX_CLIENT_CONN=50000
-      - DEFAULT_POOL_SIZE=100
+      DB_HOST: postgres-primary
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-ngntc_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-secret_db_pass}
+      DB_NAME: ${DB_NAME:-ngntc_enterprise_db}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 50000
+      DEFAULT_POOL_SIZE: 100
     depends_on:
-      - postgres-primary
+      postgres-primary:
+        condition: service_healthy
 
   # --------------------------------------------------------------------------
-  # 5. Dedicated PostgreSQL Primary (Write Master)
+  # 5. Dedicated PostgreSQL 16 Primary (Write Master + Auto Schema Init)
   # --------------------------------------------------------------------------
   postgres-primary:
     image: postgres:16-alpine
     container_name: ngntc-postgres-primary
     restart: always
     environment:
-      - POSTGRES_DB=ngntc_enterprise_db
-      - POSTGRES_USER=ngntc_admin
-      - POSTGRES_PASSWORD=secret_db_pass
-      - POSTGRES_INITDB_ARGS=--data-checksums
+      POSTGRES_DB: ${DB_NAME:-ngntc_enterprise_db}
+      POSTGRES_USER: ${DB_USER:-ngntc_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secret_db_pass}
+      POSTGRES_INITDB_ARGS: --data-checksums
     volumes:
       - pgdata_primary:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ngntc_admin} -d ${DB_NAME:-ngntc_enterprise_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   # --------------------------------------------------------------------------
-  # 6. PostgreSQL Read-Replica (Offloads queries for 1M concurrent users)
-  # --------------------------------------------------------------------------
-  postgres-replica:
-    image: postgres:16-alpine
-    container_name: ngntc-postgres-replica
-    restart: always
-    environment:
-      - POSTGRES_DB=ngntc_enterprise_db
-      - POSTGRES_USER=ngntc_admin
-      - POSTGRES_PASSWORD=secret_db_pass
-    volumes:
-      - pgdata_replica:/var/lib/postgresql/data
-    depends_on:
-      - postgres-primary
-
-  # --------------------------------------------------------------------------
-  # 7. Distributed Redis Cluster Cache (Sub-millisecond Session & API Caching)
+  # 6. Redis 7 Cache (Session & Catalog High-Speed Cache)
   # --------------------------------------------------------------------------
   redis-cache:
     image: redis:7-alpine
     container_name: ngntc-redis-cache
     restart: always
-    command: redis-server --maxmemory 8gb --maxmemory-policy allkeys-lru --appendonly yes
-    ports:
-      - "6379:6379"
+    command: redis-server --maxmemory ${REDIS_MAXMEMORY:-512mb} --maxmemory-policy allkeys-lru --appendonly yes
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   # --------------------------------------------------------------------------
-  # 8. Automated Database Backup Daemon (Daily Snapshots + S3 Offsite Sync)
+  # 7. Automated Database Backup Daemon (Daily Encrypted Snapshots at 04:00 UTC)
   # --------------------------------------------------------------------------
   backup-daemon:
     image: postgres:16-alpine
     container_name: ngntc-backup-daemon
     restart: always
     volumes:
-      - ./backup:/scripts
+      - ./backup:/scripts:ro
       - backup_vault:/var/backups/ngntc
     environment:
-      - DB_HOST=postgres-primary
-      - DB_NAME=ngntc_enterprise_db
-      - DB_USER=ngntc_admin
-      - DB_PASSWORD=secret_db_pass
-    entrypoint: ["/bin/sh", "-c", "chmod +x /scripts/backup-database.sh && echo '0 4 * * * /scripts/backup-database.sh' > /etc/crontabs/root && crond -f -d 8"]
+      DB_HOST: postgres-primary
+      DB_NAME: ${DB_NAME:-ngntc_enterprise_db}
+      DB_USER: ${DB_USER:-ngntc_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-secret_db_pass}
+      S3_BUCKET: ${S3_BUCKET:-}
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache zstd openssl && echo '0 4 * * * /bin/sh /scripts/backup-database.sh' > /etc/crontabs/root && crond -f -d 8"]
     depends_on:
-      - postgres-primary
+      postgres-primary:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # 8. Certbot Let's Encrypt Auto-Renew (Enable with `--profile ssl`)
+  # --------------------------------------------------------------------------
+  certbot:
+    image: certbot/certbot
+    container_name: ngntc-certbot
+    profiles: ["ssl"]
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"
 
 volumes:
   pgdata_primary:
-  pgdata_replica:
   redis_data:
+  upload_storage:
   backup_vault:

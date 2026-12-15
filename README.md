@@ -65,22 +65,46 @@
 
 ---
 
-## 🚀 Running the Platform
+## 🚀 Deploying to a Live Server
 
-### Start Web Application (Frontend)
+### Option A: One-Command Docker Production Stack (Works with DNS Domain OR IP Only!)
+Runs Nginx Edge Proxy, Static Frontend, Node API, PostgreSQL 16, PgBouncer Pooler, Redis 7, and Automated Backup Cron:
+
+**1) IP-Only Deployment (No DNS name required, e.g. `100.64.180.11`):**
 ```bash
-cd frontend
-npm install
-npm run dev
-# Running at http://localhost:3000
+SERVER_IP=100.64.180.11 bash infra/scripts/deploy-live.sh
+# Access directly at http://100.64.180.11/
+```
+Optional — enable self-signed HTTPS (`https://100.64.180.11/`) without a DNS name (required if you want browser WebRTC mic/cam or clipboard APIs over a remote IP):
+```bash
+SERVER_IP=100.64.180.11 bash infra/scripts/init-selfsigned-ip.sh
 ```
 
-### Start Backend API Service
+**2) DNS Domain + Let's Encrypt HTTPS Deployment:**
 ```bash
-cd backend
-npm install
-npm run dev
-# Running at http://localhost:5000
+DOMAIN=academy.yourdomain.com bash infra/scripts/deploy-live.sh
+DOMAIN=academy.yourdomain.com EMAIL=admin@yourdomain.com bash infra/scripts/init-letsencrypt.sh
+```
+
+### Option B: Single-Server Node / PaaS / PM2 Mode
+Serves both the built React SPA (`frontend/dist`) and Backend API from a single Node.js cluster with zero external dependencies (or connect `DATABASE_URL` / `REDIS_URL` for external Postgres/Redis):
+```bash
+npm run install:all
+npm run build
+npm run migrate
+npm start
+# Or with PM2 Cluster Mode:
+pm2 start infra/ecosystem.config.cjs
+```
+
+### Default Seeded Accounts (Change passwords in `.env` before live launch!)
+- **Master Admin**: `admin@ngntc.edu` / `Admin@NGNTC2026`
+- **Faculty Trainer**: `elena.rostova@faculty.ngntc.edu` / `Trainer@NGNTC2026`
+- **Student**: `alex.rahman@enterprise.ngntc.edu` / `Student@NGNTC2026`
+
+### Run Automated Verification Tests
+```bash
+npm test
 ```
 
 ---
