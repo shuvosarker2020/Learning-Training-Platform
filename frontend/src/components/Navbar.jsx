@@ -9,7 +9,9 @@ import {
   Link2,
   Sparkles,
   Sun,
-  Terminal,
+  Shield,
+  Moon,
+  LogIn,
   Zap,
   CreditCard,
   Video,
@@ -67,10 +69,11 @@ export default function Navbar({
   };
 
   const themes = [
-    { id: 'cyber', name: 'Cyber Dark', icon: Zap, color: 'text-cyan-400', badge: 'Default' },
-    { id: 'matrix', name: 'Matrix Terminal', icon: Terminal, color: 'text-emerald-400', badge: 'Hacker' },
-    { id: 'neural', name: 'Neural Violet', icon: Sparkles, color: 'text-purple-400', badge: 'AI Mode' },
-    { id: 'light', name: 'Enterprise Light', icon: Sun, color: 'text-amber-500', badge: 'Clean' },
+    { id: 'white', name: 'Corporate White', icon: Sun, color: 'text-sky-600', badge: 'Default' },
+    { id: 'royal', name: 'Executive Blue', icon: Shield, color: 'text-blue-600', badge: 'Light' },
+    { id: 'emerald', name: 'Academic Teal', icon: Sparkles, color: 'text-emerald-600', badge: 'Light' },
+    { id: 'navy', name: 'Midnight Navy', icon: Moon, color: 'text-sky-400', badge: 'Dark' },
+    { id: 'cyber', name: 'Cyber Dark', icon: Zap, color: 'text-cyan-400', badge: 'NOC' },
   ];
 
   return (
@@ -127,12 +130,21 @@ export default function Navbar({
 
         <div className="flex items-center gap-2 sm:gap-3">
           <button
-            onClick={onOpenAuthModal}
+            onClick={() => onOpenAuthModal('signin')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 text-xs font-bold shadow-sm transition-all cursor-pointer"
+            title="Sign in as Student, Trainer, or Master Admin"
+          >
+            <LogIn className="w-3.5 h-3.5 flex-shrink-0" />
+            <span>{getStoredToken() ? 'Switch / Admin Login' : 'Sign In / Admin'}</span>
+          </button>
+
+          <button
+            onClick={() => onOpenAuthModal('signup-student')}
             className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-200 text-xs font-semibold shadow-sm transition-all cursor-pointer"
             title="Sign up or sign in using any existing Gmail"
           >
             <GoogleIcon className="w-3.5 h-3.5 flex-shrink-0" />
-            <span>Sign in with Google</span>
+            <span>Sign up / Gmail</span>
           </button>
 
           <button
@@ -247,9 +259,9 @@ export default function Navbar({
 
           <div className="flex items-center gap-2 pl-2 sm:pl-3 border-l border-slate-800">
             <button
-              onClick={onOpenAuthModal}
+              onClick={() => onOpenAuthModal('signin')}
               className="flex items-center gap-2 p-1 sm:px-2.5 sm:py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-left cursor-pointer group transition-colors"
-              title="Signup, Sign In, or Switch Persona"
+              title="Sign In or Switch Account"
             >
               <div className="relative">
                 <img

@@ -20,6 +20,9 @@ import {
   FileText,
   RefreshCw,
   AlertCircle,
+  UserPlus,
+  Trash2,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   INITIAL_STUDENTS_LIST,
@@ -30,7 +33,20 @@ import {
 } from '../data/mockData';
 import { apiRequest } from '../lib/api';
 
-export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
+const INITIAL_NEW_USER_FORM = {
+  name: '',
+  email: '',
+  password: '',
+  track: 'AI-301: Enterprise AI & Autonomous Network Intelligence',
+  batch: 'Cohort Alpha',
+  paymentStatus: 'Pending',
+  title: 'Senior Network & AI Faculty Lead',
+  department: 'AI & Next-Gen Networks',
+  credentials: 'CCIE #49284, Ph.D.',
+  assignedCourses: 'AI-301, NET-401',
+};
+
+export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onOpenAdminLogin }) {
   const [activeTab, setActiveTab] = useState('students');
   const [students, setStudents] = useState(INITIAL_STUDENTS_LIST);
   const [trainers, setTrainers] = useState(INITIAL_TRAINERS_LIST);
@@ -44,6 +60,10 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
   const [selectedStudentForAccess, setSelectedStudentForAccess] = useState(null);
   const [selectedPaymentForExtension, setSelectedPaymentForExtension] = useState(null);
   const [extensionDays, setExtensionDays] = useState(7);
+  const [addUserRole, setAddUserRole] = useState(null);
+  const [newUserForm, setNewUserForm] = useState(INITIAL_NEW_USER_FORM);
+  const [userToRemove, setUserToRemove] = useState(null);
+  const [submittingUserAction, setSubmittingUserAction] = useState(false);
 
   const [broadcastForm, setBroadcastForm] = useState({
     audience: 'all-students',
@@ -238,6 +258,50 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
     }
   };
 
+  const openAddUserModal = (role) => {
+    setNewUserForm(INITIAL_NEW_USER_FORM);
+    setAddUserRole(role);
+  };
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    if (!addUserRole) return;
+    setSubmittingUserAction(true);
+    try {
+      const data = await apiRequest('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          role: addUserRole,
+          ...newUserForm,
+        }),
+      });
+      await fetchOverview();
+      setAddUserRole(null);
+      showToast(data.message || `${addUserRole === 'trainer' ? 'Trainer' : 'Student'} added successfully.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    } finally {
+      setSubmittingUserAction(false);
+    }
+  };
+
+  const handleConfirmRemoveUser = async () => {
+    if (!userToRemove) return;
+    setSubmittingUserAction(true);
+    try {
+      const data = await apiRequest(`/admin/users/${encodeURIComponent(userToRemove.id)}`, {
+        method: 'DELETE',
+      });
+      await fetchOverview();
+      setUserToRemove(null);
+      showToast(data.message || 'User removed from platform.');
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    } finally {
+      setSubmittingUserAction(false);
+    }
+  };
+
   const filteredStudents = students.filter(
     (s) =>
       s.name.toLowerCase().includes(studentSearch.toLowerCase()) ||
@@ -267,14 +331,24 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
       )}
 
       {errorMsg && (
-        <div className="p-4 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-300 text-xs font-mono flex items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-rose-950/70 border border-rose-800 text-rose-300 text-xs font-mono flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 flex-shrink-0" />
             <span>{errorMsg}</span>
           </div>
-          <button onClick={fetchOverview} className="px-3 py-1 rounded-lg bg-rose-900/60 hover:bg-rose-800 cursor-pointer">
-            Retry
-          </button>
+          <div className="flex items-center gap-2">
+            {currentUser?.role !== 'admin' && onOpenAdminLogin && (
+              <button
+                onClick={onOpenAdminLogin}
+                className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold cursor-pointer"
+              >
+                Sign In as Admin
+              </button>
+            )}
+            <button onClick={fetchOverview} className="px-3 py-1.5 rounded-lg bg-rose-900/60 hover:bg-rose-800 cursor-pointer">
+              Retry
+            </button>
+          </div>
         </div>
       )}
 
@@ -414,15 +488,25 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
               </p>
             </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" />
-              <input
-                type="text"
-                placeholder="Search students, emails, IDs..."
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
-              />
+            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-64">
+                <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" />
+                <input
+                  type="text"
+                  placeholder="Search students, emails, IDs..."
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
+                />
+              </div>
+
+              <button
+                onClick={() => openAddUserModal('student')}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add Student</span>
+              </button>
             </div>
           </div>
 
@@ -523,6 +607,15 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
                         >
                           <Award className="w-3.5 h-3.5" />
                         </button>
+
+                        <button
+                          onClick={() => setUserToRemove({ ...std, role: 'student' })}
+                          className="px-2 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 font-mono text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                          title={`Remove student ${std.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -545,16 +638,25 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
                 Manage lead instructors, approve faculty credentials, and assign cohort tracks.
               </p>
             </div>
-            <button
-              onClick={() => {
-                navigator.clipboard?.writeText(`${window.location.origin}/?code=FACULTY-INVITE-2026`);
-                showToast('Faculty invitation link copied to clipboard.');
-              }}
-              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Copy Faculty Invite Link</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={() => openAddUserModal('trainer')}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add Trainer</span>
+              </button>
+              <button
+                onClick={() => {
+                  navigator.clipboard?.writeText(`${window.location.origin}/?code=FACULTY-INVITE-2026`);
+                  showToast('Faculty invitation link copied to clipboard.');
+                }}
+                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Copy Faculty Invite Link</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -589,18 +691,28 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
                   </div>
                 </div>
 
-                <div className="pt-2 flex items-center justify-between border-t border-slate-800 text-xs">
+                <div className="pt-2 flex items-center justify-between border-t border-slate-800 text-xs gap-2">
                   <span className="text-amber-400 font-mono text-[11px]">★ {trn.rating} Student Rating</span>
-                  <button
-                    onClick={() => {
-                      setBroadcastForm((prev) => ({ ...prev, audience: 'all-trainers', subject: `Direct Message for ${trn.name}` }));
-                      setActiveTab('notifications');
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs flex items-center gap-1 cursor-pointer"
-                  >
-                    <Mail className="w-3 h-3 text-cyan-400" />
-                    <span>Message Faculty</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        setBroadcastForm((prev) => ({ ...prev, audience: 'all-trainers', subject: `Direct Message for ${trn.name}` }));
+                        setActiveTab('notifications');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs flex items-center gap-1 cursor-pointer"
+                    >
+                      <Mail className="w-3 h-3 text-cyan-400" />
+                      <span>Message</span>
+                    </button>
+                    <button
+                      onClick={() => setUserToRemove({ ...trn, role: 'trainer' })}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 text-xs font-mono flex items-center gap-1 cursor-pointer transition-colors"
+                      title={`Remove trainer ${trn.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -987,6 +1099,209 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser }) {
                 Confirm Extension (+{extensionDays} Days)
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {addUserRole && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="relative w-full max-w-lg rounded-2xl bg-slate-900 border border-cyan-500/40 p-6 sm:p-7 shadow-2xl space-y-5 text-slate-100 my-8">
+            <button
+              onClick={() => setAddUserRole(null)}
+              className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-cyan-950 border border-cyan-800 text-cyan-400 text-xs font-mono">
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Master Admin User Provisioning</span>
+              </div>
+              <h3 className="text-lg font-bold text-white">
+                {addUserRole === 'trainer' ? 'Add New Faculty Trainer' : 'Add New Student Account'}
+              </h3>
+              <p className="text-xs text-slate-400">
+                Create credentials directly in PostgreSQL/SQLite with immediate portal access.
+              </p>
+            </div>
+
+            <form onSubmit={handleCreateUser} className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 font-mono mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={addUserRole === 'trainer' ? 'Dr. Tariq Hasan' : 'Amina Chowdhury'}
+                    value={newUserForm.name}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-mono mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder={addUserRole === 'trainer' ? 'trainer@ngntc.edu' : 'student@gmail.com'}
+                    value={newUserForm.email}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 font-mono mb-1">Initial Password (min 6 chars)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="••••••••"
+                  value={newUserForm.password}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                />
+              </div>
+
+              {addUserRole === 'student' ? (
+                <>
+                  <div>
+                    <label className="block text-slate-400 font-mono mb-1">Enrolled Track</label>
+                    <select
+                      value={newUserForm.track}
+                      onChange={(e) => setNewUserForm({ ...newUserForm, track: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
+                    >
+                      <option value="AI-301: Enterprise AI & Autonomous Network Intelligence">AI-301: Enterprise AI &amp; Autonomous Network Intelligence</option>
+                      <option value="NET-401: Next-Gen Software-Defined Networking & 5G/6G Core">NET-401: Next-Gen Software-Defined Networking &amp; 5G/6G Core</option>
+                      <option value="SYS-501: Hyper-Scale Cloud Systems & Kubernetes Engineering">SYS-501: Hyper-Scale Cloud Systems &amp; Kubernetes Engineering</option>
+                      <option value="SEC-601: Offensive Cyber Defense & Zero-Trust Architecture">SEC-601: Offensive Cyber Defense &amp; Zero-Trust Architecture</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-400 font-mono mb-1">Cohort / Batch</label>
+                      <input
+                        type="text"
+                        value={newUserForm.batch}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, batch: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-mono mb-1">Tuition Status</label>
+                      <select
+                        value={newUserForm.paymentStatus}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, paymentStatus: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                      >
+                        <option value="Pending">Pending</option>
+                        <option value="Paid">Paid</option>
+                      </select>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-400 font-mono mb-1">Professional Title</label>
+                      <input
+                        type="text"
+                        value={newUserForm.title}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, title: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-mono mb-1">Department</label>
+                      <input
+                        type="text"
+                        value={newUserForm.department}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, department: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-400 font-mono mb-1">Credentials</label>
+                      <input
+                        type="text"
+                        value={newUserForm.credentials}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, credentials: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-mono mb-1">Assigned Courses</label>
+                      <input
+                        type="text"
+                        placeholder="AI-301, NET-401"
+                        value={newUserForm.assignedCourses}
+                        onChange={(e) => setNewUserForm({ ...newUserForm, assignedCourses: e.target.value })}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="submit"
+                disabled={submittingUserAction}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50 text-slate-950 font-bold text-xs cursor-pointer shadow-md transition-all"
+              >
+                {submittingUserAction
+                  ? 'Saving to Database...'
+                  : addUserRole === 'trainer'
+                  ? 'Create Faculty Trainer Account'
+                  : 'Create Student Account'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {userToRemove && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-rose-500/40 p-6 shadow-2xl space-y-4 text-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-950 border border-rose-800 text-rose-400">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Remove {userToRemove.role === 'trainer' ? 'Trainer' : 'Student'}?
+                </h3>
+                <p className="text-xs text-slate-400 font-mono">{userToRemove.id}</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This will permanently remove <strong className="text-white">{userToRemove.name}</strong> ({userToRemove.email}) and their enrollments/invoices from the database.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setUserToRemove(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingUserAction}
+                onClick={handleConfirmRemoveUser}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{submittingUserAction ? 'Removing...' : 'Confirm Remove'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -331,3 +331,89 @@ test('7. Exam Anti-Cheat Key Stripping, Server Grading, Payments & Live DB Backu
   assert.ok(fs.existsSync(backupRes.json.filePath));
   assert.ok(backupRes.json.sha256);
 });
+
+test('8. Admin Add & Remove Student and Trainer Accounts (with RBAC & Admin Protection)', async () => {
+  // Non-admin blocked from creating or removing users
+  const studentCreateProbe = await req('/api/admin/users', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${studentToken}` },
+    body: JSON.stringify({
+      role: 'trainer',
+      name: 'Unauthorized Trainer',
+      email: 'unauth.trn@ngntc.edu',
+      password: 'Password123!',
+    }),
+  });
+  assert.equal(studentCreateProbe.status, 403);
+
+  // Admin creates a student
+  const createStudent = await req('/api/admin/users', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({
+      role: 'student',
+      name: 'Admin Added Student',
+      email: 'admin.added.student@ngntc.edu',
+      password: 'StudentPass123!',
+      track: 'NET-401: Next-Gen Software-Defined Networking & 5G/6G Core',
+      batch: 'Cohort Gamma',
+      paymentStatus: 'Paid',
+    }),
+  });
+  assert.equal(createStudent.status, 201);
+  assert.equal(createStudent.json.user.role, 'student');
+  const createdStudentId = createStudent.json.user.id;
+
+  // Admin creates a trainer
+  const createTrainer = await req('/api/admin/users', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({
+      role: 'trainer',
+      name: 'Admin Added Trainer',
+      email: 'admin.added.trainer@ngntc.edu',
+      password: 'TrainerPass123!',
+      title: 'Cloud Security Lead',
+      assignedCourses: 'SEC-601, SYS-501',
+    }),
+  });
+  assert.equal(createTrainer.status, 201);
+  assert.equal(createTrainer.json.user.role, 'trainer');
+  const createdTrainerId = createTrainer.json.user.id;
+
+  // Created trainer can log in
+  const trainerLogin = await req('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'admin.added.trainer@ngntc.edu', password: 'TrainerPass123!' }),
+  });
+  assert.equal(trainerLogin.status, 200);
+
+  // Master Admin account cannot be deleted
+  const deleteAdminProbe = await req('/api/admin/users/ADM-001-EXEC', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(deleteAdminProbe.status, 403);
+
+  // Admin removes both newly created accounts
+  const removeStudent = await req(`/api/admin/users/${createdStudentId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(removeStudent.status, 200);
+  assert.equal(removeStudent.json.removedUser.id, createdStudentId);
+
+  const removeTrainer = await req(`/api/admin/users/${createdTrainerId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(removeTrainer.status, 200);
+  assert.equal(removeTrainer.json.removedUser.id, createdTrainerId);
+
+  // Removed user can no longer log in
+  const deletedLogin = await req('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'admin.added.trainer@ngntc.edu', password: 'TrainerPass123!' }),
+  });
+  assert.equal(deletedLogin.status, 401);
+});

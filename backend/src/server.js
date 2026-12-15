@@ -94,6 +94,149 @@ function sanitizeUser(row) {
   };
 }
 
+/**
+ * Generates a unique prefixed user ID (e.g., NGN-4821-SEC or TRN-3192-FAC).
+ */
+async function generateUniqueUserId(prefix, suffix) {
+  for (let i = 0; i < 6; i += 1) {
+    const candidate = `${prefix}-${crypto.randomInt(1000, 9999)}-${suffix}`;
+    const exists = await dbGet('SELECT id FROM users WHERE id = ?', [candidate]);
+    if (!exists) return candidate;
+  }
+  return `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}-${suffix}`;
+}
+
+/**
+ * Creates a student user record along with initial enrollment, invoice, and welcome email.
+ */
+async function provisionStudentAccount({ name, email, password, track, batch, paymentStatus = 'Pending' }) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
+  if (existing) {
+    const err = new Error('An account with this email already exists. Please sign in.');
+    err.status = 409;
+    throw err;
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  const newStudentId = await generateUniqueUserId('NGN', 'SEC');
+  const chosenTrack = track || 'AI-301: Enterprise AI & Autonomous Network Intelligence';
+  const assignedBatch = (batch && batch.trim()) || `Batch-${chosenTrack.slice(0, 6)}`;
+  const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name.trim())}&background=0284c7&color=fff&size=200`;
+  const defaultSkills = JSON.stringify([
+    { name: '5G/6G Core Networks', score: 25, color: 'bg-cyan-500' },
+    { name: 'AI & Neural Architectures', score: 30, color: 'bg-purple-500' },
+    { name: 'Kubernetes & Cloud Systems', score: 20, color: 'bg-emerald-500' },
+    { name: 'Zero-Trust Cybersecurity', score: 35, color: 'bg-rose-500' },
+  ]);
+  const accessOptions = JSON.stringify({
+    gpuSandbox: true,
+    p4SwitchLab: true,
+    videoVault: true,
+    examVouchers: true,
+    downloadVault: true,
+  });
+
+  await dbRun(
+    `INSERT INTO users (
+      id, name, email, password_hash, role, avatar, headline, assigned_batch, enrolled_track,
+      overall_progress, credits_earned, certificates_earned, access_options, skills, profile_meta
+    ) VALUES (?, ?, ?, ?, 'student', ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)`,
+    [
+      newStudentId, name.trim(), normalizedEmail, passwordHash, avatar,
+      'Systems & Network Engineering Trainee', assignedBatch, chosenTrack, accessOptions, defaultSkills,
+      JSON.stringify({ enrolledDate: new Date().toISOString().slice(0, 10), certificationsEarned: [], courseCompleted: false }),
+    ]
+  );
+
+  const coursePrefix = chosenTrack.split(':')[0].trim();
+  const courseRow = await dbGet('SELECT id, code, price FROM courses WHERE code = ?', [coursePrefix])
+    || await dbGet('SELECT id, code, price FROM courses LIMIT 1');
+
+  if (courseRow) {
+    await dbRun(
+      `INSERT INTO enrollments (id, user_id, course_id, progress, cohort) VALUES (?, ?, ?, 0, ?)`,
+      [`enr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`, newStudentId, courseRow.id, assignedBatch]
+    );
+    const dueDate = new Date();
+    dueDate.setDate(dueDate.getDate() + 14);
+    const normalizedPmtStatus = paymentStatus === 'Paid' ? 'Paid' : 'Pending';
+    const paidDate = normalizedPmtStatus === 'Paid' ? new Date().toISOString().slice(0, 10) : '-';
+    await dbRun(
+      `INSERT INTO payments (invoice_id, student_id, student_name, student_email, course_code, amount, status, payment_method, paid_date, due_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        `INV-${crypto.randomInt(100000, 999999)}`,
+        newStudentId,
+        name.trim(),
+        normalizedEmail,
+        courseRow.code,
+        courseRow.price,
+        normalizedPmtStatus,
+        normalizedPmtStatus === 'Paid' ? 'Admin Verified' : 'Pending Selection',
+        paidDate,
+        dueDate.toISOString().slice(0, 10),
+      ]
+    );
+  }
+
+  await dispatchEmail({
+    recipient: normalizedEmail,
+    recipientName: name.trim(),
+    type: 'system',
+    subject: `Welcome to Next Generation Network Training Centre (${newStudentId})`,
+    body: `Welcome ${name.trim()}!\nYour student account (${newStudentId}) is active and cloud sandboxes have been provisioned.`,
+  });
+
+  return sanitizeUser(await dbGet('SELECT * FROM users WHERE id = ?', [newStudentId]));
+}
+
+/**
+ * Creates a faculty trainer account and dispatches activation email.
+ */
+async function provisionTrainerAccount({ name, email, password, title, department, credentials, bio, assignedCourses }) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
+  if (existing) {
+    const err = new Error('An account with this email already exists.');
+    err.status = 409;
+    throw err;
+  }
+
+  const passwordHash = await bcrypt.hash(password || crypto.randomBytes(12).toString('hex'), 10);
+  const newTrainerId = await generateUniqueUserId('TRN', 'FAC');
+  const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name.trim())}&background=7e22ce&color=fff&size=200`;
+  const courseList = Array.isArray(assignedCourses) && assignedCourses.length
+    ? assignedCourses.map((c) => String(c).trim()).filter(Boolean)
+    : typeof assignedCourses === 'string' && assignedCourses.trim()
+    ? assignedCourses.split(',').map((c) => c.trim()).filter(Boolean)
+    : ['AI-301'];
+
+  await dbRun(
+    `INSERT INTO users (
+      id, name, email, password_hash, role, avatar, title, department, bio, credentials, profile_meta
+    ) VALUES (?, ?, ?, ?, 'trainer', ?, ?, ?, ?, ?, ?)`,
+    [
+      newTrainerId, name.trim(), normalizedEmail, passwordHash, avatar,
+      (title && title.trim()) || 'Faculty Specialist & Network Architect',
+      (department && department.trim()) || 'AI & Next-Gen Networks',
+      (bio && bio.trim()) || 'Enterprise engineering faculty lead at Next Generation Network Training Centre.',
+      (credentials && credentials.trim()) || 'Verified Faculty Lead',
+      JSON.stringify({ rating: 5.0, totalStudentsTrained: 0, activeBatches: 1, assignedCourses: courseList }),
+    ]
+  );
+
+  await dispatchEmail({
+    recipient: normalizedEmail,
+    recipientName: name.trim(),
+    type: 'system',
+    subject: `Faculty Studio Activated (${newTrainerId})`,
+    body: `Welcome Dr./Engr. ${name.trim()},\nYour trainer profile is live on NGNTC.`,
+  });
+
+  return sanitizeUser(await dbGet('SELECT * FROM users WHERE id = ?', [newTrainerId]));
+}
+
 // Configure secure file upload storage
 fs.mkdirSync(env.uploadDir, { recursive: true });
 fs.mkdirSync(env.backupDir, { recursive: true });
@@ -297,71 +440,7 @@ export function createApp() {
         });
       }
 
-      const normalizedEmail = email.trim().toLowerCase();
-      const existing = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
-      if (existing) {
-        return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
-      }
-
-      const passwordHash = await bcrypt.hash(password, 10);
-      const newStudentId = `NGN-${Math.floor(1000 + Math.random() * 9000)}-SEC`;
-      const chosenTrack = track || 'AI-301: Enterprise AI & Autonomous Network Intelligence';
-      const batch = `Batch-${chosenTrack.slice(0, 6)}`;
-      const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name.trim())}&background=0284c7&color=fff&size=200`;
-      const defaultSkills = JSON.stringify([
-        { name: '5G/6G Core Networks', score: 25, color: 'bg-cyan-500' },
-        { name: 'AI & Neural Architectures', score: 30, color: 'bg-purple-500' },
-        { name: 'Kubernetes & Cloud Systems', score: 20, color: 'bg-emerald-500' },
-        { name: 'Zero-Trust Cybersecurity', score: 35, color: 'bg-rose-500' },
-      ]);
-      const accessOptions = JSON.stringify({
-        gpuSandbox: true,
-        p4SwitchLab: true,
-        videoVault: true,
-        examVouchers: true,
-        downloadVault: true,
-      });
-
-      await dbRun(
-        `INSERT INTO users (
-          id, name, email, password_hash, role, avatar, headline, assigned_batch, enrolled_track,
-          overall_progress, credits_earned, certificates_earned, access_options, skills, profile_meta
-        ) VALUES (?, ?, ?, ?, 'student', ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)`,
-        [
-          newStudentId, name.trim(), normalizedEmail, passwordHash, avatar,
-          'Systems & Network Engineering Trainee', batch, chosenTrack, accessOptions, defaultSkills,
-          JSON.stringify({ enrolledDate: new Date().toISOString().slice(0, 10), certificationsEarned: [], courseCompleted: false }),
-        ]
-      );
-
-      // Provision initial enrollment & invoice
-      const coursePrefix = chosenTrack.split(':')[0].trim();
-      const courseRow = await dbGet('SELECT id, code, price FROM courses WHERE code = ?', [coursePrefix])
-        || await dbGet('SELECT id, code, price FROM courses LIMIT 1');
-
-      if (courseRow) {
-        await dbRun(
-          `INSERT INTO enrollments (id, user_id, course_id, progress, cohort) VALUES (?, ?, ?, 0, ?)`,
-          [`enr-${Date.now()}`, newStudentId, courseRow.id, batch]
-        );
-        const dueDate = new Date();
-        dueDate.setDate(dueDate.getDate() + 14);
-        await dbRun(
-          `INSERT INTO payments (invoice_id, student_id, student_name, student_email, course_code, amount, status, payment_method, due_date)
-           VALUES (?, ?, ?, ?, ?, ?, 'Pending', 'Pending Selection', ?)`,
-          [`INV-${Date.now().toString().slice(-6)}`, newStudentId, name.trim(), normalizedEmail, courseRow.code, courseRow.price, dueDate.toISOString().slice(0, 10)]
-        );
-      }
-
-      await dispatchEmail({
-        recipient: normalizedEmail,
-        recipientName: name.trim(),
-        type: 'system',
-        subject: `Welcome to Next Generation Network Training Centre (${newStudentId})`,
-        body: `Welcome ${name.trim()}!\nYour student account (${newStudentId}) is active and cloud sandboxes have been provisioned.`,
-      });
-
-      const created = sanitizeUser(await dbGet('SELECT * FROM users WHERE id = ?', [newStudentId]));
+      const created = await provisionStudentAccount({ name, email, password, track });
       const token = generateAuthToken(created);
       res.status(201).json({
         success: true,
@@ -382,39 +461,7 @@ export function createApp() {
         return res.status(400).json({ error: 'Valid name and email are required.' });
       }
 
-      const normalizedEmail = email.trim().toLowerCase();
-      const existing = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
-      if (existing) {
-        return res.status(409).json({ error: 'An account with this email already exists.' });
-      }
-
-      const passwordHash = await bcrypt.hash(password || crypto.randomBytes(12).toString('hex'), 10);
-      const newTrainerId = `TRN-${Math.floor(1000 + Math.random() * 9000)}-FAC`;
-      const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name.trim())}&background=7e22ce&color=fff&size=200`;
-
-      await dbRun(
-        `INSERT INTO users (
-          id, name, email, password_hash, role, avatar, title, department, bio, credentials, profile_meta
-        ) VALUES (?, ?, ?, ?, 'trainer', ?, ?, ?, ?, ?, ?)`,
-        [
-          newTrainerId, name.trim(), normalizedEmail, passwordHash, avatar,
-          title || 'Faculty Specialist & Network Architect',
-          department || 'AI & Next-Gen Networks',
-          bio || 'Enterprise engineering faculty lead at Next Generation Network Training Centre.',
-          credentials || 'Verified Faculty Lead',
-          JSON.stringify({ rating: 5.0, totalStudentsTrained: 0, activeBatches: 1, assignedCourses: ['AI-301'] }),
-        ]
-      );
-
-      await dispatchEmail({
-        recipient: normalizedEmail,
-        recipientName: name.trim(),
-        type: 'system',
-        subject: `Faculty Studio Activated (${newTrainerId})`,
-        body: `Welcome Dr./Engr. ${name.trim()},\nYour trainer profile is live on NGNTC.`,
-      });
-
-      const created = sanitizeUser(await dbGet('SELECT * FROM users WHERE id = ?', [newTrainerId]));
+      const created = await provisionTrainerAccount({ name, email, password, title, department, credentials, bio });
       const token = generateAuthToken(created);
       res.status(201).json({
         success: true,
@@ -1319,6 +1366,64 @@ export function createApp() {
           status: l.status,
           provider: l.provider,
         })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Master Admin: Create Student or Trainer Account
+  app.post('/api/admin/users', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const { role, name, email, password, track, batch, paymentStatus, title, department, credentials, bio, assignedCourses } = req.body;
+      if (role !== 'student' && role !== 'trainer') {
+        return res.status(400).json({ error: 'Role must be "student" or "trainer".' });
+      }
+      if (!name || !name.trim() || !email || !email.includes('@')) {
+        return res.status(400).json({ error: 'Valid full name and email address are required.' });
+      }
+      if (!password || String(password).length < 6) {
+        return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      }
+
+      const created = role === 'trainer'
+        ? await provisionTrainerAccount({ name, email, password, title, department, credentials, bio, assignedCourses })
+        : await provisionStudentAccount({ name, email, password, track, batch, paymentStatus });
+
+      res.status(201).json({
+        success: true,
+        user: created,
+        message: `${role === 'trainer' ? 'Trainer' : 'Student'} "${created.name}" (${created.id}) created in database.`,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Master Admin: Remove Student or Trainer Account
+  app.delete('/api/admin/users/:userId', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const { userId } = req.params;
+      const target = await dbGet('SELECT id, name, email, role FROM users WHERE id = ?', [userId]);
+      if (!target) {
+        return res.status(404).json({ error: 'User not found.' });
+      }
+      if (target.role === 'admin' || target.id === req.user.id) {
+        return res.status(403).json({ error: 'Master Admin accounts cannot be deleted.' });
+      }
+
+      await dbRun('DELETE FROM notifications WHERE user_id = ?', [target.id]);
+      await dbRun('DELETE FROM payments WHERE student_id = ?', [target.id]);
+      await dbRun('DELETE FROM enrollments WHERE user_id = ?', [target.id]);
+      await dbRun('DELETE FROM video_notes WHERE user_id = ?', [target.id]);
+      await dbRun('DELETE FROM exam_submissions WHERE user_id = ?', [target.id]);
+      await dbRun('UPDATE chat_messages SET sender_id = NULL WHERE sender_id = ?', [target.id]);
+      await dbRun('DELETE FROM users WHERE id = ?', [target.id]);
+
+      res.json({
+        success: true,
+        removedUser: target,
+        message: `${target.role === 'trainer' ? 'Trainer' : 'Student'} "${target.name}" (${target.id}) removed from platform.`,
       });
     } catch (err) {
       next(err);

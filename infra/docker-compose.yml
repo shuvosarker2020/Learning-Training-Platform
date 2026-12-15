@@ -76,6 +76,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-Next Generation Network Training Centre <no-reply@ngntc.edu>}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin@NGNTC2026}
+      SEED_TRAINER_PASSWORD: ${SEED_TRAINER_PASSWORD:-Trainer@NGNTC2026}
+      SEED_STUDENT_PASSWORD: ${SEED_STUDENT_PASSWORD:-Student@NGNTC2026}
     volumes:
       - upload_storage:/app/storage/uploads
       - backup_vault:/app/storage/backups

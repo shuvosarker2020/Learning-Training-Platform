@@ -19,9 +19,10 @@ import { COURSES, CURRENT_STUDENT } from './data/mockData';
 import { apiRequest, getStoredToken, setStoredToken } from './lib/api';
 
 const DEMO_SWITCH_ENABLED = import.meta.env.VITE_ENABLE_DEMO_SWITCHER !== 'false';
+const LIGHT_THEMES = new Set(['white', 'royal', 'emerald', 'light']);
 
 export default function App() {
-  const [theme, setTheme] = useState(() => localStorage.getItem('ngntc_theme') || 'cyber');
+  const [theme, setTheme] = useState(() => localStorage.getItem('ngntc_theme_v2') || 'white');
   const [currentRole, setCurrentRole] = useState('student');
   const [currentUser, setCurrentUser] = useState(CURRENT_STUDENT);
   const [studentAccessOptions, setStudentAccessOptions] = useState({
@@ -38,11 +39,19 @@ export default function App() {
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [initialInviteCode, setInitialInviteCode] = useState('');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState('signin');
 
-  // Sync theme with DOM attribute
+  const openAuthModal = (mode = 'signin') => {
+    setAuthModalMode(mode);
+    setIsAuthModalOpen(true);
+  };
+
+  // Sync theme with DOM attributes
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('ngntc_theme', theme);
+    const normalizedTheme = theme === 'light' ? 'white' : theme;
+    document.documentElement.setAttribute('data-theme', normalizedTheme);
+    document.documentElement.setAttribute('data-theme-mode', LIGHT_THEMES.has(normalizedTheme) ? 'light' : 'dark');
+    localStorage.setItem('ngntc_theme_v2', normalizedTheme);
   }, [theme]);
 
   // Restore real session from JWT token or bootstrap demo token if demo mode enabled
@@ -122,7 +131,7 @@ export default function App() {
     setStoredToken('');
     setCurrentUser({ id: 'GUEST', name: 'Guest User', email: '', role: 'student', avatar: CURRENT_STUDENT.avatar });
     setCurrentRole('student');
-    setIsAuthModalOpen(true);
+    openAuthModal('signin');
   };
 
   const handleJoinSuccess = () => {
@@ -130,7 +139,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans transition-colors duration-300">
+    <div className="min-h-screen ngntc-app-shell flex flex-col font-sans transition-colors duration-300">
       <Navbar
         onMenuToggle={() => setSidebarOpen(!sidebarOpen)}
         activeTab={activeTab}
@@ -139,7 +148,7 @@ export default function App() {
         setTheme={setTheme}
         currentUser={currentUser}
         currentRole={currentRole}
-        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onOpenAuthModal={(mode = 'signin') => openAuthModal(mode)}
         onOpenJoinModal={() => setIsJoinModalOpen(true)}
         onSignOut={handleSignOut}
       />
@@ -218,7 +227,7 @@ export default function App() {
                   </button>
 
                   <button
-                    onClick={() => setIsAuthModalOpen(true)}
+                    onClick={() => openAuthModal('signup-student')}
                     className="px-2.5 py-1 rounded-lg bg-purple-950 hover:bg-purple-900 text-purple-300 border border-purple-800 cursor-pointer text-[11px]"
                   >
                     + Sign Up (Gmail)
@@ -239,6 +248,7 @@ export default function App() {
               <AdminDashboard
                 currentUser={currentUser}
                 onUpdateStudentAccess={(_id, newOptions) => setStudentAccessOptions(newOptions)}
+                onOpenAdminLogin={() => openAuthModal('signin')}
               />
             )}
 
@@ -308,6 +318,7 @@ export default function App() {
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
         onAuthSuccess={handleAuthSuccess}
+        initialMode={authModalMode}
       />
     </div>
   );

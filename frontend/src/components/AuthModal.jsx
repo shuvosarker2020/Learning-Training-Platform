@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   GraduationCap,
   Briefcase,
@@ -25,9 +25,16 @@ function GoogleIcon({ className = 'w-4 h-4' }) {
 
 const DEMO_SWITCH_ENABLED = import.meta.env.VITE_ENABLE_DEMO_SWITCHER !== 'false';
 
-export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
-  const [authMode, setAuthMode] = useState('signup-student');
+export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialMode = 'signin' }) {
+  const [authMode, setAuthMode] = useState(initialMode);
   const [isGooglePickerOpen, setIsGooglePickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setAuthMode(initialMode || 'signin');
+      setErrorMsg('');
+    }
+  }, [isOpen, initialMode]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -188,7 +195,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
             {authMode === 'signup-student' && 'Use any existing Gmail or work email to access cloud GPU sandboxes and lab vouchers.'}
             {authMode === 'signup-trainer' && 'Register with your Gmail or faculty email to publish courses and create live class links.'}
-            {authMode === 'signin' && 'Authenticate via password or verified Google credentials.'}
+            {authMode === 'signin' && 'Authenticate with your Student, Trainer, or Master Admin account (or Google OAuth).'}
           </p>
         </div>
 
@@ -434,11 +441,14 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                 <input
                   type="email"
                   required
-                  placeholder="alex.rahman@enterprise.ngntc.edu"
+                  placeholder="admin@ngntc.edu or student@gmail.com"
                   value={loginForm.email}
                   onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
                 />
+                <span className="text-[10px] font-mono text-slate-500 mt-1 block">
+                  Admins: use your Master Admin email (e.g. admin@ngntc.edu) &amp; password.
+                </span>
               </div>
               <div>
                 <label className="block text-slate-400 font-mono mb-1">Password</label>
