@@ -9,8 +9,10 @@ import {
   Loader2,
   AlertCircle,
   X,
+  UploadCloud,
+  FileText,
 } from 'lucide-react';
-import { apiRequest, setStoredToken } from '../lib/api';
+import { apiRequest, apiUpload, setStoredToken } from '../lib/api';
 
 export function GoogleIcon({ className = 'w-4 h-4' }) {
   return (
@@ -24,6 +26,7 @@ export function GoogleIcon({ className = 'w-4 h-4' }) {
 }
 
 const DEMO_SWITCH_ENABLED = import.meta.env.VITE_ENABLE_DEMO_SWITCHER !== 'false';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export default function AuthFormPanel({
   initialMode = 'signin',
@@ -35,6 +38,8 @@ export default function AuthFormPanel({
   const [isGooglePickerOpen, setIsGooglePickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [googleError, setGoogleError] = useState('');
 
   const [customGmail, setCustomGmail] = useState('');
   const [customGoogleName, setCustomGoogleName] = useState('');
@@ -48,16 +53,18 @@ export default function AuthFormPanel({
     track: 'AI-301: Enterprise AI & Autonomous Network Intelligence',
   });
 
-  const [trainerForm, setTrainerForm] = useState({
+  const [trainerApplyForm, setTrainerApplyForm] = useState({
     name: '',
     username: '',
     email: '',
+    phone: '',
     password: '',
     title: 'Senior Network & Systems Architect',
     department: 'Artificial Intelligence & 5G Core Networks',
     credentials: 'CCIE #49284, AWS Solutions Architect Pro',
     bio: '',
   });
+  const [cvFile, setCvFile] = useState(null);
 
   const [loginForm, setLoginForm] = useState({
     identifier: '',
@@ -68,24 +75,38 @@ export default function AuthFormPanel({
     if (isOpen && initialMode) {
       setAuthMode(initialMode);
       setErrorMsg('');
+      setGoogleError('');
     }
   }, [isOpen, initialMode]);
 
-  const completeAuth = (data) => {
+  const completeAuth = (data, bannerText) => {
     setStoredToken(data.token);
-    onAuthSuccess(data.user, data.user.role);
     setErrorMsg('');
+    setSuccessMsg(bannerText);
+    onAuthSuccess(data.user, data.user.role, bannerText);
     onClose?.();
   };
 
   const handleGoogleAuth = async (emailToUse, nameToUse, roleToUse = googleRole) => {
     setSubmitting(true);
+    setGoogleError('');
     setErrorMsg('');
     const email = (emailToUse || customGmail || '').trim();
     const parsedName = (nameToUse || customGoogleName || '').trim();
-    if (!email || !email.includes('@')) {
+
+    if (parsedName && parsedName.includes('@')) {
       setSubmitting(false);
-      setErrorMsg('Please enter a valid Gmail address.');
+      setGoogleError('You typed an email inside Full Name. Please enter your real Full Name in the Name box and your Gmail in the Gmail Address box.');
+      return;
+    }
+    if (!parsedName || parsedName.length < 2) {
+      setSubmitting(false);
+      setGoogleError('Please enter your Full Name (at least 2 characters).');
+      return;
+    }
+    if (!email || !EMAIL_REGEX.test(email) || !email.toLowerCase().endsWith('@gmail.com')) {
+      setSubmitting(false);
+      setGoogleError('Wrong Gmail information: Please enter a valid @gmail.com address (e.g. yourname@gmail.com).');
       return;
     }
 
@@ -96,12 +117,14 @@ export default function AuthFormPanel({
           email,
           name: parsedName,
           role: roleToUse,
+          requireGmail: true,
         }),
       });
       setIsGooglePickerOpen(false);
-      completeAuth(data);
+      const verb = data.isNewUser ? 'Gmail sign up successful' : 'Gmail sign in successful';
+      completeAuth(data, `${verb}! Welcome to NGNTC ULTRA AI, ${data.user.name}.`);
     } catch (err) {
-      setErrorMsg(err.message);
+      setGoogleError(err.message || 'Gmail signup failed. Please check your information.');
     } finally {
       setSubmitting(false);
     }
@@ -111,12 +134,18 @@ export default function AuthFormPanel({
     e.preventDefault();
     setSubmitting(true);
     setErrorMsg('');
+    setSuccessMsg('');
+    if (!EMAIL_REGEX.test(studentForm.email.trim())) {
+      setSubmitting(false);
+      setErrorMsg('Please enter a valid email address.');
+      return;
+    }
     try {
       const data = await apiRequest('/auth/signup-student', {
         method: 'POST',
         body: JSON.stringify(studentForm),
       });
-      completeAuth(data);
+      completeAuth(data, `Student sign up completed successfully! Welcome, ${data.user.name} (@${data.user.username}).`);
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -124,18 +153,48 @@ export default function AuthFormPanel({
     }
   };
 
-  const handleTrainerSignup = async (e) => {
+  const handleTrainerCvApplication = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setErrorMsg('');
+    setSuccessMsg('');
+
+    if (!cvFile) {
+      setSubmitting(false);
+      setErrorMsg('If you want to apply as a trainer, please upload your CV / Resume file first.');
+      return;
+    }
+    if (!EMAIL_REGEX.test(trainerApplyForm.email.trim())) {
+      setSubmitting(false);
+      setErrorMsg('Please enter a valid email address.');
+      return;
+    }
+
     try {
-      const data = await apiRequest('/auth/signup-trainer', {
-        method: 'POST',
-        body: JSON.stringify(trainerForm),
+      const formData = new FormData();
+      formData.append('cv', cvFile);
+      Object.entries(trainerApplyForm).forEach(([k, v]) => {
+        if (v !== undefined && v !== null) formData.append(k, String(v));
       });
-      completeAuth(data);
+
+      const data = await apiUpload('/auth/apply-trainer', formData);
+      setSuccessMsg(
+        data.message || `Trainer application submitted with CV "${cvFile.name}"! Our team will review it shortly.`
+      );
+      setCvFile(null);
+      setTrainerApplyForm({
+        name: '',
+        username: '',
+        email: '',
+        phone: '',
+        password: '',
+        title: 'Senior Network & Systems Architect',
+        department: 'Artificial Intelligence & 5G Core Networks',
+        credentials: 'CCIE #49284, AWS Solutions Architect Pro',
+        bio: '',
+      });
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorMsg(err.message || 'Failed to upload CV and submit trainer application.');
     } finally {
       setSubmitting(false);
     }
@@ -145,6 +204,7 @@ export default function AuthFormPanel({
     e.preventDefault();
     setSubmitting(true);
     setErrorMsg('');
+    setSuccessMsg('');
     try {
       const data = await apiRequest('/auth/login', {
         method: 'POST',
@@ -153,7 +213,7 @@ export default function AuthFormPanel({
           password: loginForm.password,
         }),
       });
-      completeAuth(data);
+      completeAuth(data, `Sign in completed successfully! Welcome back, ${data.user.name}.`);
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -169,7 +229,7 @@ export default function AuthFormPanel({
         method: 'POST',
         body: JSON.stringify({ role }),
       });
-      completeAuth(data);
+      completeAuth(data, `Signed in successfully as ${data.user.name}.`);
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -187,12 +247,12 @@ export default function AuthFormPanel({
         <h2 className="text-xl sm:text-2xl font-extrabold text-white">
           {authMode === 'signin' && 'Sign In with Username or Email'}
           {authMode === 'signup-student' && 'Create Student Account'}
-          {authMode === 'signup-trainer' && 'Register as Faculty Trainer'}
+          {authMode === 'apply-trainer' && 'Apply as Trainer (Upload CV / Resume)'}
         </h2>
         <p className="text-xs sm:text-sm text-slate-400 mt-1">
           {authMode === 'signin' && 'Sign in using your username/password, email, or Gmail account.'}
-          {authMode === 'signup-student' && 'Sign up with any Gmail or create a manual username & password.'}
-          {authMode === 'signup-trainer' && 'Register as a trainer via Gmail or manual credentials to host live classes.'}
+          {authMode === 'signup-student' && 'Sign up with any valid Gmail or create a manual username & password.'}
+          {authMode === 'apply-trainer' && 'If you want to apply as a trainer, please upload your resume / CV below.'}
         </p>
       </div>
 
@@ -203,12 +263,20 @@ export default function AuthFormPanel({
         </div>
       )}
 
+      {successMsg && (
+        <div className="p-3 rounded-xl bg-emerald-950/80 border border-emerald-800 text-emerald-300 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-400" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
       <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
         <button
           type="button"
           onClick={() => {
             setAuthMode('signin');
             setErrorMsg('');
+            setSuccessMsg('');
           }}
           className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
             authMode === 'signin'
@@ -225,6 +293,7 @@ export default function AuthFormPanel({
             setAuthMode('signup-student');
             setGoogleRole('student');
             setErrorMsg('');
+            setSuccessMsg('');
           }}
           className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
             authMode === 'signup-student'
@@ -238,45 +307,47 @@ export default function AuthFormPanel({
         <button
           type="button"
           onClick={() => {
-            setAuthMode('signup-trainer');
+            setAuthMode('apply-trainer');
             setGoogleRole('trainer');
             setErrorMsg('');
+            setSuccessMsg('');
           }}
           className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-            authMode === 'signup-trainer'
+            authMode === 'apply-trainer'
               ? 'bg-cyan-500 text-slate-950 font-bold shadow'
               : 'text-slate-400 hover:text-white'
           }`}
         >
           <Briefcase className="w-3.5 h-3.5" />
-          <span>Trainer Sign Up</span>
+          <span>Apply Trainer (CV)</span>
         </button>
       </div>
 
-      <div className="space-y-3">
-        <button
-          type="button"
-          onClick={() => setIsGooglePickerOpen(true)}
-          className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs sm:text-sm tracking-wide shadow-sm transition-all flex items-center justify-center gap-3 cursor-pointer border border-slate-300"
-        >
-          <GoogleIcon className="w-5 h-5 flex-shrink-0" />
-          <span>
-            {authMode === 'signup-trainer'
-              ? 'Sign up with any Gmail (Trainer)'
-              : authMode === 'signin'
-              ? 'Continue with Gmail / Google'
-              : 'Sign up with any existing Gmail'}
-          </span>
-        </button>
+      {authMode !== 'apply-trainer' && (
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => {
+              setGoogleError('');
+              setIsGooglePickerOpen(true);
+            }}
+            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs sm:text-sm tracking-wide shadow-sm transition-all flex items-center justify-center gap-3 cursor-pointer border border-slate-300"
+          >
+            <GoogleIcon className="w-5 h-5 flex-shrink-0" />
+            <span>
+              {authMode === 'signin' ? 'Continue with Gmail / Google' : 'Sign up with any existing Gmail'}
+            </span>
+          </button>
 
-        <div className="relative flex py-1 items-center">
-          <div className="flex-grow border-t border-slate-800" />
-          <span className="flex-shrink mx-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">
-            Or continue manually
-          </span>
-          <div className="flex-grow border-t border-slate-800" />
+          <div className="relative flex py-1 items-center">
+            <div className="flex-grow border-t border-slate-800" />
+            <span className="flex-shrink mx-4 text-[10px] font-mono text-slate-500 uppercase tracking-wider">
+              Or continue manually
+            </span>
+            <div className="flex-grow border-t border-slate-800" />
+          </div>
         </div>
-      </div>
+      )}
 
       {authMode === 'signin' && (
         <form onSubmit={handleLogin} className="space-y-4 text-xs">
@@ -449,29 +520,33 @@ export default function AuthFormPanel({
         </form>
       )}
 
-      {authMode === 'signup-trainer' && (
-        <form onSubmit={handleTrainerSignup} className="space-y-3.5 text-xs">
+      {authMode === 'apply-trainer' && (
+        <form onSubmit={handleTrainerCvApplication} className="space-y-3 text-xs">
+          <div className="p-3 rounded-xl bg-purple-950/60 border border-purple-800 text-purple-300 text-[11px] font-medium">
+            If you want to apply as a trainer, please complete your profile details and upload your Resume / CV below.
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-400 font-mono mb-1">Faculty Full Name</label>
+              <label className="block text-slate-400 font-mono mb-1">Full Name</label>
               <input
                 type="text"
                 placeholder="e.g. Dr. Elena Rostova"
                 required
-                value={trainerForm.name}
-                onChange={(e) => setTrainerForm({ ...trainerForm, name: e.target.value })}
+                value={trainerApplyForm.name}
+                onChange={(e) => setTrainerApplyForm({ ...trainerApplyForm, name: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
               />
             </div>
             <div>
-              <label className="block text-slate-400 font-mono mb-1">Username (for Login)</label>
+              <label className="block text-slate-400 font-mono mb-1">Desired Username</label>
               <input
                 type="text"
                 placeholder="e.g. dr.elena"
                 required
                 minLength={3}
-                value={trainerForm.username}
-                onChange={(e) => setTrainerForm({ ...trainerForm, username: e.target.value })}
+                value={trainerApplyForm.username}
+                onChange={(e) => setTrainerApplyForm({ ...trainerApplyForm, username: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
               />
             </div>
@@ -484,20 +559,18 @@ export default function AuthFormPanel({
                 type="email"
                 placeholder="trainer@gmail.com"
                 required
-                value={trainerForm.email}
-                onChange={(e) => setTrainerForm({ ...trainerForm, email: e.target.value })}
+                value={trainerApplyForm.email}
+                onChange={(e) => setTrainerApplyForm({ ...trainerApplyForm, email: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
               />
             </div>
             <div>
-              <label className="block text-slate-400 font-mono mb-1">Password (min 6 chars)</label>
+              <label className="block text-slate-400 font-mono mb-1">Phone / WhatsApp</label>
               <input
-                type="password"
-                placeholder="••••••••••••"
-                required
-                minLength={6}
-                value={trainerForm.password}
-                onChange={(e) => setTrainerForm({ ...trainerForm, password: e.target.value })}
+                type="text"
+                placeholder="+88017..."
+                value={trainerApplyForm.phone}
+                onChange={(e) => setTrainerApplyForm({ ...trainerApplyForm, phone: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
               />
             </div>
@@ -505,24 +578,47 @@ export default function AuthFormPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-400 font-mono mb-1">Professional Title</label>
+              <label className="block text-slate-400 font-mono mb-1">Password (min 6 chars)</label>
               <input
-                type="text"
+                type="password"
+                placeholder="••••••••••••"
                 required
-                value={trainerForm.title}
-                onChange={(e) => setTrainerForm({ ...trainerForm, title: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 font-mono mb-1">Certifications</label>
-              <input
-                type="text"
-                value={trainerForm.credentials}
-                onChange={(e) => setTrainerForm({ ...trainerForm, credentials: e.target.value })}
+                minLength={6}
+                value={trainerApplyForm.password}
+                onChange={(e) => setTrainerApplyForm({ ...trainerApplyForm, password: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
               />
             </div>
+            <div>
+              <label className="block text-slate-400 font-mono mb-1">Specialization / Certifications</label>
+              <input
+                type="text"
+                value={trainerApplyForm.credentials}
+                onChange={(e) => setTrainerApplyForm({ ...trainerApplyForm, credentials: e.target.value })}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-slate-400 font-mono mb-1">Upload CV / Resume (PDF, DOC, DOCX, TXT)</label>
+            <label className="flex items-center justify-between gap-3 p-3 rounded-xl border-2 border-dashed border-slate-700 hover:border-purple-500 bg-slate-950 cursor-pointer">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {cvFile ? <FileText className="w-5 h-5 text-emerald-400 flex-shrink-0" /> : <UploadCloud className="w-5 h-5 text-purple-400 flex-shrink-0" />}
+                <span className="text-xs text-slate-300 truncate">
+                  {cvFile ? `${cvFile.name} (${(cvFile.size / 1024).toFixed(1)} KB)` : 'Click to choose your Resume / CV file...'}
+                </span>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-purple-600 text-white font-bold text-[11px] flex-shrink-0">
+                Browse CV
+              </span>
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx,.txt,.rtf"
+                onChange={(e) => setCvFile(e.target.files?.[0] || null)}
+                className="hidden"
+              />
+            </label>
           </div>
 
           <button
@@ -530,7 +626,7 @@ export default function AuthFormPanel({
             disabled={submitting}
             className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-400 hover:to-indigo-500 disabled:opacity-50 text-white font-bold text-xs sm:text-sm tracking-wide shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
           >
-            <span>{submitting ? 'Registering Faculty...' : 'Register Faculty & Launch Studio'}</span>
+            <span>{submitting ? 'Uploading CV & Submitting...' : 'Submit Trainer Application & Upload CV'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
@@ -538,9 +634,12 @@ export default function AuthFormPanel({
 
       {isGooglePickerOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-7 shadow-2xl space-y-5 text-slate-100">
+          <div className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-7 shadow-2xl space-y-4 text-slate-100">
             <button
-              onClick={() => setIsGooglePickerOpen(false)}
+              onClick={() => {
+                setGoogleError('');
+                setIsGooglePickerOpen(false);
+              }}
               className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -556,20 +655,37 @@ export default function AuthFormPanel({
               </p>
             </div>
 
-            <div className="space-y-3">
-              <div className="space-y-2">
+            {googleError && (
+              <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-800 text-rose-300 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{googleError}</span>
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 font-mono mb-1">Full Name (Required)</label>
                 <input
                   type="text"
-                  placeholder="Your Full Name (e.g. John Doe)"
+                  placeholder="e.g. John Doe"
                   value={customGoogleName}
-                  onChange={(e) => setCustomGoogleName(e.target.value)}
+                  onChange={(e) => {
+                    setCustomGoogleName(e.target.value);
+                    if (googleError) setGoogleError('');
+                  }}
                   className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
                 />
+              </div>
+              <div>
+                <label className="block text-slate-400 font-mono mb-1">Gmail Address (must end with @gmail.com)</label>
                 <input
                   type="email"
-                  placeholder="Enter your @gmail.com address"
+                  placeholder="yourname@gmail.com"
                   value={customGmail}
-                  onChange={(e) => setCustomGmail(e.target.value)}
+                  onChange={(e) => {
+                    setCustomGmail(e.target.value);
+                    if (googleError) setGoogleError('');
+                  }}
                   className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
                 />
               </div>
@@ -600,7 +716,7 @@ export default function AuthFormPanel({
 
               <button
                 type="button"
-                disabled={submitting || !customGmail}
+                disabled={submitting}
                 onClick={() => handleGoogleAuth()}
                 className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 disabled:opacity-50 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all"
               >

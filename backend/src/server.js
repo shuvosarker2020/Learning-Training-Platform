@@ -545,22 +545,33 @@ export function createApp() {
         email = payload.email;
         name = payload.name || name;
         picture = payload.picture || picture;
-      } else if (!env.allowDemoGoogleOauth) {
+      } else if (!env.allowDemoGoogleOauth && env.googleClientId) {
         return res.status(401).json({
           error: 'Google idToken is required when ALLOW_DEMO_OAUTH is disabled.',
         });
       }
 
-      if (!email || !email.includes('@')) {
-        return res.status(400).json({ error: 'A valid email address is required for Google authentication.' });
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+      if (!email || !emailRegex.test(String(email).trim())) {
+        return res.status(400).json({ error: 'Invalid Gmail / email format. Please enter a valid address (e.g. yourname@gmail.com).' });
       }
 
       const normalizedEmail = email.trim().toLowerCase();
+      if (name && String(name).includes('@')) {
+        return res.status(400).json({ error: 'Full Name looks like an email address. Please enter your Full Name in the Name field and your Gmail in the Gmail field.' });
+      }
+      if (!normalizedEmail.endsWith('@gmail.com') && !idToken && req.body.requireGmail) {
+        return res.status(400).json({ error: 'Please use a valid @gmail.com address (e.g. yourname@gmail.com).' });
+      }
+
       const safeRole = role === 'trainer' ? 'trainer' : 'student';
       let userRow = await dbGet('SELECT * FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
       let isNewUser = false;
 
       if (!userRow) {
+        if (name !== undefined && String(name).trim().length > 0 && String(name).trim().length < 2) {
+          return res.status(400).json({ error: 'Full Name must be at least 2 characters.' });
+        }
         isNewUser = true;
         const userId = safeRole === 'trainer'
           ? `TRN-${Math.floor(1000 + Math.random() * 9000)}-GGL`
@@ -609,6 +620,82 @@ export function createApp() {
         user,
         isNewUser,
         message: `Authenticated with ${normalizedEmail.endsWith('@gmail.com') ? 'Gmail' : 'Google'} successfully.`,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Trainer Application with Resume / CV Upload (Available on Front Page)
+  app.post('/api/auth/apply-trainer', upload.single('cv'), async (req, res, next) => {
+    try {
+      const { name, username, email, phone, password, title, department, credentials, bio } = req.body;
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+      if (!name || !String(name).trim() || String(name).includes('@')) {
+        return res.status(400).json({ error: 'Please provide your valid Full Name.' });
+      }
+      if (!email || !emailRegex.test(String(email).trim())) {
+        return res.status(400).json({ error: 'Please provide a valid email address.' });
+      }
+      if (!req.file) {
+        return res.status(400).json({ error: 'Please upload your CV / Resume file (.pdf, .doc, .docx, .txt, or .rtf).' });
+      }
+
+      const appId = `APP-${Date.now().toString().slice(-6)}`;
+      const cleanEmail = String(email).trim().toLowerCase();
+      const passwordHash = password && String(password).length >= 6
+        ? await bcrypt.hash(password, 10)
+        : await bcrypt.hash(crypto.randomBytes(12).toString('hex'), 10);
+      const sizeKb = (req.file.size / 1024).toFixed(1);
+      const cvSize = req.file.size > 1024 * 1024 ? `${(req.file.size / (1024 * 1024)).toFixed(2)} MB` : `${sizeKb} KB`;
+
+      await dbRun(
+        `INSERT INTO trainer_applications (
+          id, name, username, email, phone, title, department, credentials, bio,
+          password_hash, cv_file_path, cv_original_name, cv_size, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')`,
+        [
+          appId,
+          String(name).trim(),
+          username ? String(username).trim().toLowerCase() : cleanEmail.split('@')[0],
+          cleanEmail,
+          phone ? String(phone).trim() : '',
+          title || 'Senior Technical Trainer Applicant',
+          department || 'AI, Networking & Cloud Systems',
+          credentials || 'See Attached CV / Resume',
+          bio || 'Applied via NGNTC Front Page with CV upload.',
+          passwordHash,
+          req.file.path,
+          req.file.originalname,
+          cvSize,
+        ]
+      );
+
+      await dispatchEmail({
+        recipient: env.concernEmail,
+        recipientName: env.concernPersonName,
+        type: 'system',
+        subject: `New Trainer CV Application [${appId}]: ${String(name).trim()}`,
+        body: `Applicant: ${String(name).trim()} (${cleanEmail})\nPhone: ${phone || 'N/A'}\nCV File: ${req.file.originalname} (${cvSize})\nTitle: ${title || 'Trainer'}\nReview in Admin Control Center -> Trainers & CV Applications.`,
+      });
+
+      await dbRun(
+        `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
+         VALUES (?, NULL, ?, ?, 'Just now', 'security', ?)`,
+        [
+          `notif-cv-${Date.now()}`,
+          `New Trainer Application (${appId})`,
+          `${String(name).trim()} applied as Trainer with CV "${req.file.originalname}" (${cvSize}).`,
+          true,
+        ]
+      );
+
+      res.status(201).json({
+        success: true,
+        applicationId: appId,
+        cvFileName: req.file.originalname,
+        cvSize,
+        message: `Application #${appId} and resume "${req.file.originalname}" submitted successfully! Master Admin will review your CV shortly.`,
       });
     } catch (err) {
       next(err);
@@ -1450,19 +1537,32 @@ export function createApp() {
   app.get('/api/documents', verifyZeroTrustToken, async (_req, res, next) => {
     try {
       const rows = await dbAll('SELECT * FROM documents ORDER BY created_at DESC');
-      res.json({
-        documents: rows.map((d) => ({
-          id: d.id,
-          title: d.title,
-          type: d.type,
-          size: d.size,
-          category: d.category,
-          course: d.course,
-          downloads: Number(d.downloads),
-          security: d.security,
-          updatedAt: d.updated_at,
-        })),
-      });
+      const docs = rows.map((d) => ({
+        id: d.id,
+        title: d.title,
+        type: d.type,
+        size: d.size,
+        category: d.category,
+        course: d.course,
+        courseCategory: d.course_category || 'Artificial Intelligence & LLMs',
+        level: d.level || 'Intermediate',
+        description: d.description || '',
+        downloads: Number(d.downloads),
+        security: d.security,
+        updatedAt: d.updated_at,
+      }));
+      const categories = Array.from(
+        new Set([
+          'Artificial Intelligence & LLMs',
+          '5G/6G & Core Networking',
+          'Cloud, Kubernetes & DevOps',
+          'Cybersecurity & Zero-Trust',
+          'Software & Systems Architecture',
+          'Data Engineering & MLOps',
+          ...docs.map((d) => d.courseCategory).filter(Boolean),
+        ])
+      );
+      res.json({ documents: docs, categories });
     } catch (err) {
       next(err);
     }
@@ -1478,17 +1578,23 @@ export function createApp() {
       const sizeLabel = req.file.size > 1024 * 1024 ? `${(req.file.size / (1024 * 1024)).toFixed(2)} MB` : `${sizeKb} KB`;
       const ext = path.extname(req.file.originalname).replace('.', '').toUpperCase() || 'FILE';
       const today = new Date().toISOString().slice(0, 10);
+      const courseCategory = (req.body.courseCategory && String(req.body.courseCategory).trim()) || 'Artificial Intelligence & LLMs';
+      const level = (req.body.level && String(req.body.level).trim()) || 'Intermediate';
+      const description = (req.body.description && String(req.body.description).trim()) || '';
 
       await dbRun(
-        `INSERT INTO documents (id, title, type, size, category, course, downloads, security, file_path, original_name, uploaded_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, 'Encrypted AES-256', ?, ?, ?, ?)`,
+        `INSERT INTO documents (id, title, type, size, category, course, course_category, level, description, downloads, security, file_path, original_name, uploaded_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'Encrypted AES-256', ?, ?, ?, ?)`,
         [
           docId,
           req.body.title || req.file.originalname,
           ext,
           sizeLabel,
-          req.body.category || 'Student Lab Submission',
+          req.body.category || 'Course Book / Textbook',
           req.body.course || 'NET-401',
+          courseCategory,
+          level,
+          description,
           req.file.path,
           req.file.originalname,
           req.user.id,
@@ -1503,8 +1609,11 @@ export function createApp() {
           title: req.body.title || req.file.originalname,
           type: ext,
           size: sizeLabel,
-          category: req.body.category || 'Student Lab Submission',
+          category: req.body.category || 'Course Book / Textbook',
           course: req.body.course || 'NET-401',
+          courseCategory,
+          level,
+          description,
           downloads: 0,
           security: 'Encrypted AES-256',
           updatedAt: today,
@@ -1790,15 +1899,54 @@ export function createApp() {
   });
 
   // ===========================================================================
+  // WEBSITE DECLARATION BANNER & PROFILE NOTICE BOARD
+  // ===========================================================================
+
+  app.get('/api/notices', optionalZeroTrustToken, async (req, res, next) => {
+    try {
+      const role = req.user?.role || 'all';
+      const rows = await dbAll(`SELECT * FROM site_notices WHERE is_active = ? ORDER BY created_at DESC`, [true]);
+      const visible = rows.filter((n) => n.audience === 'all' || role === 'admin' || n.audience === role);
+      const mapRow = (n) => ({
+        id: n.id,
+        title: n.title,
+        message: n.message,
+        kind: n.kind,
+        severity: n.severity,
+        showAsBanner: toBool(n.show_as_banner),
+        audience: n.audience,
+        createdBy: n.created_by,
+        isActive: toBool(n.is_active),
+        createdAt: n.created_at,
+      });
+
+      const notices = visible.map(mapRow);
+      const banners = notices.filter((n) => n.showAsBanner);
+      res.json({ banners, notices });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ===========================================================================
   // ADMIN OPERATIONS & GOVERNANCE (STRICT RBAC: role === 'admin')
   // ===========================================================================
 
   app.get('/api/admin/overview', verifyZeroTrustToken, requireRole(['admin']), async (_req, res, next) => {
     try {
-      const students = await dbAll(`SELECT * FROM users WHERE role = 'student' ORDER BY created_at DESC`);
-      const trainers = await dbAll(`SELECT * FROM users WHERE role = 'trainer' ORDER BY created_at DESC`);
-      const payments = await dbAll(`SELECT * FROM payments ORDER BY created_at DESC`);
-      const emailLogs = await dbAll(`SELECT * FROM email_logs ORDER BY created_at DESC LIMIT 100`);
+      const [students, trainers, admins, payments, emailLogs, documents, courses, videos, sessions, notices, trainerApplications] = await Promise.all([
+        dbAll(`SELECT * FROM users WHERE role = 'student' ORDER BY created_at DESC`),
+        dbAll(`SELECT * FROM users WHERE role = 'trainer' ORDER BY created_at DESC`),
+        dbAll(`SELECT * FROM users WHERE role = 'admin' ORDER BY created_at DESC`),
+        dbAll(`SELECT * FROM payments ORDER BY created_at DESC`),
+        dbAll(`SELECT * FROM email_logs ORDER BY created_at DESC LIMIT 100`),
+        dbAll(`SELECT * FROM documents ORDER BY created_at DESC`),
+        dbAll(`SELECT * FROM courses ORDER BY schedule_status ASC, code ASC`),
+        dbAll(`SELECT * FROM video_lectures ORDER BY id ASC`),
+        dbAll(`SELECT * FROM live_sessions ORDER BY created_at DESC`),
+        dbAll(`SELECT * FROM site_notices ORDER BY created_at DESC`),
+        dbAll(`SELECT * FROM trainer_applications ORDER BY created_at DESC`),
+      ]);
 
       const pmtByStudent = new Map();
       for (const p of payments) {
@@ -1830,6 +1978,8 @@ export function createApp() {
             assignedCourses: clean.profileMeta.assignedCourses || ['AI-301'],
           };
         }),
+        admins: admins.map((a) => sanitizeUser(a)),
+        allUsers: [...admins, ...trainers, ...students].map((u) => sanitizeUser(u)),
         payments: payments.map((p) => ({
           invoiceId: p.invoice_id,
           studentId: p.student_id,
@@ -1853,18 +2003,82 @@ export function createApp() {
           status: l.status,
           provider: l.provider,
         })),
+        documents: documents.map((d) => ({
+          id: d.id,
+          title: d.title,
+          type: d.type,
+          size: d.size,
+          category: d.category,
+          course: d.course,
+          courseCategory: d.course_category,
+          updatedAt: d.updated_at,
+        })),
+        courses: courses.map((c) => ({
+          id: c.id,
+          code: c.code,
+          title: c.title,
+          track: c.track,
+          instructor: c.instructor,
+          scheduleStatus: c.schedule_status || 'Ongoing',
+          startDate: c.start_date || 'Active Cohort',
+          price: c.price,
+        })),
+        videos: videos.map((v) => ({
+          id: v.id,
+          title: v.title,
+          course: v.course,
+          duration: v.duration,
+          uploadedAt: v.uploaded_at,
+        })),
+        sessions: sessions.map((s) => ({
+          id: s.id,
+          courseId: s.course_id,
+          title: s.title,
+          instructor: s.instructor,
+          date: s.session_date,
+          time: s.session_time,
+          platformName: s.platform_name,
+          status: s.status,
+          meetingUrl: s.meeting_url,
+        })),
+        notices: notices.map((n) => ({
+          id: n.id,
+          title: n.title,
+          message: n.message,
+          kind: n.kind,
+          severity: n.severity,
+          showAsBanner: toBool(n.show_as_banner),
+          audience: n.audience,
+          createdBy: n.created_by,
+          isActive: toBool(n.is_active),
+          createdAt: n.created_at,
+        })),
+        trainerApplications: trainerApplications.map((a) => ({
+          id: a.id,
+          name: a.name,
+          username: a.username,
+          email: a.email,
+          phone: a.phone,
+          title: a.title,
+          department: a.department,
+          credentials: a.credentials,
+          cvOriginalName: a.cv_original_name,
+          cvSize: a.cv_size,
+          status: a.status,
+          createdAt: a.created_at,
+        })),
       });
     } catch (err) {
       next(err);
     }
   });
 
-  // Master Admin: Create Student or Trainer Account
+  // Master Admin: Create Student, Trainer, or Secondary Admin Account
   app.post('/api/admin/users', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
     try {
       const { role, name, username, email, password, track, batch, paymentStatus, title, department, credentials, bio, assignedCourses } = req.body;
-      if (role !== 'student' && role !== 'trainer') {
-        return res.status(400).json({ error: 'Role must be "student" or "trainer".' });
+      if (!['student', 'trainer', 'admin'].includes(role)) {
+        return res.status(400).json({ error: 'Role must be "student", "trainer", or "admin".' });
       }
       if (!name || !name.trim() || !email || !email.includes('@')) {
         return res.status(400).json({ error: 'Valid full name and email address are required.' });
@@ -1873,21 +2087,38 @@ export function createApp() {
         return res.status(400).json({ error: 'Password must be at least 6 characters.' });
       }
 
-      const created = role === 'trainer'
-        ? await provisionTrainerAccount({ name, username, email, password, title, department, credentials, bio, assignedCourses })
-        : await provisionStudentAccount({ name, username, email, password, track, batch, paymentStatus });
+      let created;
+      if (role === 'trainer') {
+        created = await provisionTrainerAccount({ name, username, email, password, title, department, credentials, bio, assignedCourses });
+      } else if (role === 'admin') {
+        const normalizedEmail = email.trim().toLowerCase();
+        const exists = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
+        if (exists) return res.status(409).json({ error: 'An account with this email already exists.' });
+        const finalUsername = await generateUniqueUsername(username, normalizedEmail, name);
+        const passwordHash = await bcrypt.hash(password, 10);
+        const newAdminId = await generateUniqueUserId('ADM', 'EXEC');
+        const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name.trim())}&background=0f172a&color=fff&size=200`;
+        await dbRun(
+          `INSERT INTO users (id, name, username, email, password_hash, role, avatar, title, department, security_level)
+           VALUES (?, ?, ?, ?, ?, 'admin', ?, ?, ?, 'Level-5 Master Superadmin')`,
+          [newAdminId, name.trim(), finalUsername, normalizedEmail, passwordHash, avatar, title || 'Platform Administrator', department || 'Operations']
+        );
+        created = sanitizeUser(await dbGet('SELECT * FROM users WHERE id = ?', [newAdminId]));
+      } else {
+        created = await provisionStudentAccount({ name, username, email, password, track, batch, paymentStatus });
+      }
 
       res.status(201).json({
         success: true,
         user: created,
-        message: `${role === 'trainer' ? 'Trainer' : 'Student'} "${created.name}" (${created.id}) created in database.`,
+        message: `${role.toUpperCase()} "${created.name}" (${created.id}) created in database.`,
       });
     } catch (err) {
       next(err);
     }
   });
 
-  // Master Admin: Remove Student or Trainer Account
+  // Master Admin: Remove Any Student, Trainer, or Secondary Admin Account
   app.delete('/api/admin/users/:userId', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
     try {
       const { userId } = req.params;
@@ -1895,8 +2126,14 @@ export function createApp() {
       if (!target) {
         return res.status(404).json({ error: 'User not found.' });
       }
-      if (target.role === 'admin' || target.id === req.user.id) {
-        return res.status(403).json({ error: 'Master Admin accounts cannot be deleted.' });
+      if (target.id === req.user.id) {
+        return res.status(403).json({ error: 'You cannot delete your own active Admin account while signed in.' });
+      }
+      if (target.role === 'admin') {
+        const admCount = await dbGet(`SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'`);
+        if (!admCount || Number(admCount.cnt) <= 1) {
+          return res.status(403).json({ error: 'At least one Master Admin account must remain.' });
+        }
       }
 
       await dbRun('DELETE FROM notifications WHERE user_id = ?', [target.id]);
@@ -1911,8 +2148,190 @@ export function createApp() {
       res.json({
         success: true,
         removedUser: target,
-        message: `${target.role === 'trainer' ? 'Trainer' : 'Student'} "${target.name}" (${target.id}) removed from platform.`,
+        message: `User "${target.name}" (${target.id}, ${target.role}) removed from platform.`,
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Master Admin: Delete Content (Documents, Courses, Video Lectures) & Schedules (Live Sessions)
+  app.delete('/api/admin/documents/:id', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const doc = await dbGet('SELECT * FROM documents WHERE id = ?', [req.params.id]);
+      if (!doc) return res.status(404).json({ error: 'Document not found.' });
+      if (doc.file_path && fs.existsSync(doc.file_path)) {
+        const resolved = path.resolve(doc.file_path);
+        if (resolved.startsWith(path.resolve(env.uploadDir))) {
+          fs.unlinkSync(resolved);
+        }
+      }
+      await dbRun('DELETE FROM documents WHERE id = ?', [doc.id]);
+      res.json({ success: true, id: doc.id, message: `Document "${doc.title}" deleted.` });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/admin/videos/:id', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const vid = await dbGet('SELECT * FROM video_lectures WHERE id = ?', [req.params.id]);
+      if (!vid) return res.status(404).json({ error: 'Video lecture not found.' });
+      await dbRun('DELETE FROM video_notes WHERE video_id = ?', [vid.id]);
+      await dbRun('DELETE FROM video_lectures WHERE id = ?', [vid.id]);
+      res.json({ success: true, id: vid.id, message: `Video lecture "${vid.title}" removed.` });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/admin/courses/:id', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const course = await dbGet('SELECT * FROM courses WHERE id = ?', [req.params.id]);
+      if (!course) return res.status(404).json({ error: 'Course not found.' });
+      await dbRun('DELETE FROM enrollments WHERE course_id = ?', [course.id]);
+      await dbRun('DELETE FROM courses WHERE id = ?', [course.id]);
+      await cacheDel('courses:v2:catalog');
+      res.json({ success: true, id: course.id, message: `Course "${course.code}: ${course.title}" deleted.` });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/admin/sessions/:id', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const sess = await dbGet('SELECT * FROM live_sessions WHERE id = ?', [req.params.id]);
+      if (!sess) return res.status(404).json({ error: 'Scheduled session not found.' });
+      await dbRun('DELETE FROM session_access WHERE session_id = ?', [sess.id]);
+      await dbRun('DELETE FROM session_recordings WHERE session_id = ?', [sess.id]);
+      await dbRun('DELETE FROM chat_messages WHERE session_id = ?', [sess.id]);
+      await dbRun('DELETE FROM live_sessions WHERE id = ?', [sess.id]);
+      res.json({ success: true, id: sess.id, message: `Schedule "${sess.title}" removed.` });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Master Admin: Website Declaration Banners & Notice Board Governance
+  app.post('/api/admin/notices', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const { title, message, kind = 'notice', severity = 'info', showAsBanner = false, audience = 'all' } = req.body;
+      if (!title || !String(title).trim() || !message || !String(message).trim()) {
+        return res.status(400).json({ error: 'Notice title and declaration message are required.' });
+      }
+      const id = `NTC-${Date.now()}`;
+      await dbRun(
+        `INSERT INTO site_notices (id, title, message, kind, severity, show_as_banner, audience, created_by, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, String(title).trim(), String(message).trim(), kind, severity, Boolean(showAsBanner), audience, req.user.name, true]
+      );
+      res.status(201).json({
+        success: true,
+        notice: {
+          id,
+          title: String(title).trim(),
+          message: String(message).trim(),
+          kind,
+          severity,
+          showAsBanner: Boolean(showAsBanner),
+          audience,
+          createdBy: req.user.name,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/admin/notices/:id', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const existing = await dbGet('SELECT * FROM site_notices WHERE id = ?', [req.params.id]);
+      if (!existing) return res.status(404).json({ error: 'Notice not found.' });
+      const nextBanner = typeof req.body.showAsBanner === 'boolean' ? req.body.showAsBanner : toBool(existing.show_as_banner);
+      const nextActive = typeof req.body.isActive === 'boolean' ? req.body.isActive : toBool(existing.is_active);
+      await dbRun('UPDATE site_notices SET show_as_banner = ?, is_active = ? WHERE id = ?', [nextBanner, nextActive, existing.id]);
+      res.json({ success: true, id: existing.id, showAsBanner: nextBanner, isActive: nextActive });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/admin/notices/:id', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      await dbRun('DELETE FROM site_notices WHERE id = ?', [req.params.id]);
+      res.json({ success: true, id: req.params.id, message: 'Notice/Banner deleted.' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Master Admin: Review, Download CV, Approve & Remove Trainer Applications
+  app.get('/api/admin/trainer-applications/:id/cv', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const appRow = await dbGet('SELECT * FROM trainer_applications WHERE id = ?', [req.params.id]);
+      if (!appRow || !appRow.cv_file_path || !fs.existsSync(appRow.cv_file_path)) {
+        return res.status(404).json({ error: 'Uploaded CV file not found.' });
+      }
+      const resolved = path.resolve(appRow.cv_file_path);
+      if (!resolved.startsWith(path.resolve(env.uploadDir))) {
+        return res.status(403).json({ error: 'Invalid CV path.' });
+      }
+      res.download(resolved, appRow.cv_original_name || `${appRow.id}-cv.pdf`);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/admin/trainer-applications/:id/approve', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const appRow = await dbGet('SELECT * FROM trainer_applications WHERE id = ?', [req.params.id]);
+      if (!appRow) return res.status(404).json({ error: 'Application not found.' });
+
+      const exists = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [appRow.email.toLowerCase()]);
+      if (!exists) {
+        const finalUsername = await generateUniqueUsername(appRow.username, appRow.email, appRow.name);
+        const trainerId = await generateUniqueUserId('TRN', 'FAC');
+        const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(appRow.name)}&background=7e22ce&color=fff&size=200`;
+        await dbRun(
+          `INSERT INTO users (id, name, username, email, password_hash, role, avatar, title, department, bio, credentials, profile_meta)
+           VALUES (?, ?, ?, ?, ?, 'trainer', ?, ?, ?, ?, ?, ?)`,
+          [
+            trainerId, appRow.name, finalUsername, appRow.email, appRow.password_hash, avatar,
+            appRow.title || 'Faculty Specialist', appRow.department || 'Engineering', appRow.bio || '',
+            appRow.credentials || 'Approved via CV Application',
+            JSON.stringify({ rating: 5.0, totalStudentsTrained: 0, activeBatches: 1, assignedCourses: ['AI-301'] }),
+          ]
+        );
+      }
+
+      await dbRun(`UPDATE trainer_applications SET status = 'Approved' WHERE id = ?`, [appRow.id]);
+      await dispatchEmail({
+        recipient: appRow.email,
+        recipientName: appRow.name,
+        type: 'system',
+        subject: `Congratulations! Your NGNTC Trainer Application (${appRow.id}) Was Approved`,
+        body: `Dear ${appRow.name},\n\nYour CV has been approved by NGNTC Administration. You can now sign in with your username (${appRow.username}) or email (${appRow.email}) to host live classes.`,
+      });
+      res.json({ success: true, id: appRow.id, status: 'Approved', message: `Trainer "${appRow.name}" approved and activated.` });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/admin/trainer-applications/:id', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
+    try {
+      const appRow = await dbGet('SELECT * FROM trainer_applications WHERE id = ?', [req.params.id]);
+      if (!appRow) return res.status(404).json({ error: 'Application not found.' });
+      if (appRow.cv_file_path && fs.existsSync(appRow.cv_file_path)) {
+        const resolved = path.resolve(appRow.cv_file_path);
+        if (resolved.startsWith(path.resolve(env.uploadDir))) {
+          fs.unlinkSync(resolved);
+        }
+      }
+      await dbRun('DELETE FROM trainer_applications WHERE id = ?', [appRow.id]);
+      res.json({ success: true, id: appRow.id, message: `Application ${appRow.id} removed.` });
     } catch (err) {
       next(err);
     }

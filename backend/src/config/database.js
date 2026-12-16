@@ -207,6 +207,9 @@ CREATE TABLE IF NOT EXISTS documents (
   size TEXT NOT NULL,
   category TEXT NOT NULL,
   course TEXT NOT NULL,
+  course_category TEXT DEFAULT 'Artificial Intelligence',
+  level TEXT DEFAULT 'Intermediate',
+  description TEXT,
   downloads INTEGER DEFAULT 0,
   security TEXT DEFAULT 'Encrypted AES-256',
   file_path TEXT,
@@ -274,6 +277,37 @@ CREATE TABLE IF NOT EXISTS support_queries (
   concern_whatsapp TEXT,
   channels_dispatched TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'Answered',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS site_notices (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'notice',
+  severity TEXT NOT NULL DEFAULT 'info',
+  show_as_banner INTEGER DEFAULT 0,
+  audience TEXT NOT NULL DEFAULT 'all',
+  created_by TEXT,
+  is_active INTEGER DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS trainer_applications (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  username TEXT,
+  email TEXT NOT NULL,
+  phone TEXT,
+  title TEXT,
+  department TEXT,
+  credentials TEXT,
+  bio TEXT,
+  password_hash TEXT,
+  cv_file_path TEXT,
+  cv_original_name TEXT,
+  cv_size TEXT,
+  status TEXT NOT NULL DEFAULT 'Pending',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `;
@@ -393,6 +427,9 @@ async function runSchemaMigrations() {
       `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS mute_all BOOLEAN DEFAULT FALSE`,
       `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS recording_active BOOLEAN DEFAULT FALSE`,
       `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS shared_info JSONB NOT NULL DEFAULT '[]'::jsonb`,
+      `ALTER TABLE documents ADD COLUMN IF NOT EXISTS course_category TEXT DEFAULT 'Artificial Intelligence'`,
+      `ALTER TABLE documents ADD COLUMN IF NOT EXISTS level TEXT DEFAULT 'Intermediate'`,
+      `ALTER TABLE documents ADD COLUMN IF NOT EXISTS description TEXT`,
     ];
     for (const stmt of pgAlters) {
       await pgPrimaryPool.query(stmt).catch(() => {});
@@ -413,6 +450,9 @@ async function runSchemaMigrations() {
   ensureSqliteCol('live_sessions', 'mute_all', 'INTEGER DEFAULT 0');
   ensureSqliteCol('live_sessions', 'recording_active', 'INTEGER DEFAULT 0');
   ensureSqliteCol('live_sessions', 'shared_info', "TEXT NOT NULL DEFAULT '[]'");
+  ensureSqliteCol('documents', 'course_category', "TEXT DEFAULT 'Artificial Intelligence'");
+  ensureSqliteCol('documents', 'level', "TEXT DEFAULT 'Intermediate'");
+  ensureSqliteCol('documents', 'description', 'TEXT');
   try {
     sqliteDb.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username)) WHERE username IS NOT NULL`);
   } catch {

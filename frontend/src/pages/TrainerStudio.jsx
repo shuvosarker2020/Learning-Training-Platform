@@ -14,6 +14,7 @@ import {
   Share2,
 } from 'lucide-react';
 import ShareMeetingModal from '../components/ShareMeetingModal';
+import NoticeBoardPanel from '../components/NoticeBoardPanel';
 import { CURRENT_TRAINER, MEETING_PROVIDERS, TRAINER_STUDENTS_ROSTER, COURSES } from '../data/mockData';
 import { apiRequest, getStoredToken } from '../lib/api';
 
@@ -363,6 +364,8 @@ export default function TrainerStudio({ currentUser, setActiveTab: setMainTab })
                 </div>
               )}
             </div>
+
+            <NoticeBoardPanel title="Trainer Profile Notice Board" />
           </div>
         </div>
       )}
@@ -423,6 +426,8 @@ export default function TrainerStudio({ currentUser, setActiveTab: setMainTab })
                 ))}
               </div>
             </div>
+
+            <NoticeBoardPanel title="Trainer Profile Notice Board" />
           </div>
         </div>
       )}

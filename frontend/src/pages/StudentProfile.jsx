@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { CURRENT_STUDENT, COURSES } from '../data/mockData';
 import { apiRequest, getStoredToken } from '../lib/api';
+import NoticeBoardPanel from '../components/NoticeBoardPanel';
+import { computeDaysStayed } from '../components/WelcomeScheduleBanner';
 
 export default function StudentProfile({ currentUser }) {
   const [activeTab, setActiveTab] = useState('overview');
@@ -189,9 +191,20 @@ export default function StudentProfile({ currentUser }) {
                 </div>
               </div>
             </div>
+
+            <NoticeBoardPanel title="Student Profile Notice Board" />
           </div>
 
           <div className="space-y-4">
+            <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2 text-xs font-mono">
+              <span className="text-slate-400 uppercase font-bold block">Membership Tenure</span>
+              <span className="text-lg font-extrabold text-cyan-400 block">
+                {computeDaysStayed(profile).days} Days With NGNTC
+              </span>
+              <span className="text-[11px] text-slate-400 block">
+                Joined on {computeDaysStayed(profile).sinceDate}
+              </span>
+            </div>
             <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
               <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
                 Accredited Badges Earned

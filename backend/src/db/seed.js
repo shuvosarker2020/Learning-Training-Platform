@@ -676,4 +676,39 @@ export async function ensureUpgradeCatalogData() {
       );
     }
   }
+
+  const noticeCnt = await dbGet('SELECT COUNT(*) AS cnt FROM site_notices');
+  if (!noticeCnt || Number(noticeCnt.cnt) === 0) {
+    const initialNotices = [
+      [
+        'NTC-BANNER-1',
+        'NGNTC ULTRA AI Platform Live',
+        'Admissions open for Ongoing & Upcoming AI, 5G/6G Networking, Cloud & Zero-Trust cohorts. Read course books in Book, Word & Flash formats.',
+        'banner',
+        'info',
+        true,
+        'all',
+        'Marcus Sterling',
+        true,
+      ],
+      [
+        'NTC-BOARD-1',
+        'Certification & Live Lab Attendance Policy',
+        'Students joining Live Classes must wait briefly in the Trainer Approval lobby until admitted. Minimum 80% score required for verified NGN-CNA certification.',
+        'notice',
+        'warning',
+        false,
+        'all',
+        'Academic Board',
+        true,
+      ],
+    ];
+    for (const n of initialNotices) {
+      await dbRun(
+        `INSERT INTO site_notices (id, title, message, kind, severity, show_as_banner, audience, created_by, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        n
+      );
+    }
+  }
 }

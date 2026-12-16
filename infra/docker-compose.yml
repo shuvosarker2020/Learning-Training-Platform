@@ -60,7 +60,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-ngntc-change-this-in-env-file-for-live-production-2026}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       ENABLE_DEMO_AUTH: ${ENABLE_DEMO_AUTH:-false}
-      ALLOW_DEMO_OAUTH: ${ALLOW_DEMO_OAUTH:-false}
+      ALLOW_DEMO_OAUTH: ${ALLOW_DEMO_OAUTH:-true}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       DB_CLIENT: postgres
       DB_PRIMARY_HOST: ${DB_PRIMARY_HOST:-postgres-primary}

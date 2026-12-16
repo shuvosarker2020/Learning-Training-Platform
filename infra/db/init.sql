@@ -207,6 +207,9 @@ CREATE TABLE IF NOT EXISTS documents (
   size TEXT NOT NULL,
   category TEXT NOT NULL,
   course TEXT NOT NULL,
+  course_category TEXT DEFAULT 'Artificial Intelligence',
+  level TEXT DEFAULT 'Intermediate',
+  description TEXT,
   downloads INTEGER DEFAULT 0,
   security TEXT DEFAULT 'Encrypted AES-256',
   file_path TEXT,
@@ -278,5 +281,38 @@ CREATE TABLE IF NOT EXISTS support_queries (
   concern_whatsapp TEXT,
   channels_dispatched JSONB NOT NULL DEFAULT '{}'::jsonb,
   status TEXT NOT NULL DEFAULT 'Answered',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 14. Website Declaration Banners & Profile Notice Board
+CREATE TABLE IF NOT EXISTS site_notices (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'notice',
+  severity TEXT NOT NULL DEFAULT 'info',
+  show_as_banner BOOLEAN DEFAULT FALSE,
+  audience TEXT NOT NULL DEFAULT 'all',
+  created_by TEXT,
+  is_active BOOLEAN DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 15. Trainer Applications with Uploaded CV / Resume
+CREATE TABLE IF NOT EXISTS trainer_applications (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  username TEXT,
+  email TEXT NOT NULL,
+  phone TEXT,
+  title TEXT,
+  department TEXT,
+  credentials TEXT,
+  bio TEXT,
+  password_hash TEXT,
+  cv_file_path TEXT,
+  cv_original_name TEXT,
+  cv_size TEXT,
+  status TEXT NOT NULL DEFAULT 'Pending',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

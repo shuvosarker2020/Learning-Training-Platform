@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CURRENT_STUDENT, COURSES, UPCOMING_TRAININGS } from '../data/mockData';
 import { apiRequest } from '../lib/api';
+import NoticeBoardPanel from '../components/NoticeBoardPanel';
 
 export default function Dashboard({ setActiveTab, setSelectedCourse, currentUser }) {
   const [courses, setCourses] = useState(COURSES);
@@ -362,6 +363,8 @@ export default function Dashboard({ setActiveTab, setSelectedCourse, currentUser
               </li>
             </ul>
           </div>
+
+          <NoticeBoardPanel title="Academy Notice Board" />
         </div>
       </div>
     </div>

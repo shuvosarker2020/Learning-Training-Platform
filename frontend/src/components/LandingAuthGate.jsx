@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Sparkles,
   BookOpen,
@@ -7,8 +7,10 @@ import {
   Palette,
   Sun,
   Moon,
+  UploadCloud,
 } from 'lucide-react';
 import AuthFormPanel from './AuthFormPanel';
+import SiteBannerBar from './SiteBannerBar';
 
 export default function LandingAuthGate({
   onAuthSuccess,
@@ -16,6 +18,8 @@ export default function LandingAuthGate({
   setTheme,
   initialMode = 'signin',
 }) {
+  const [selectedMode, setSelectedMode] = useState(initialMode);
+
   const themeChoices = [
     { id: 'white', label: 'White', icon: Sun },
     { id: 'royal', label: 'Royal Blue', icon: ShieldCheck },
@@ -67,6 +71,8 @@ export default function LandingAuthGate({
         </div>
       </header>
 
+      <SiteBannerBar />
+
       <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
         <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-6 space-y-6">
@@ -91,7 +97,7 @@ export default function LandingAuthGate({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
               <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
                 <BookOpen className="w-5 h-5 text-cyan-400" />
                 <h3 className="text-xs font-bold text-white">Book, Word &amp; Flash</h3>
@@ -114,13 +120,30 @@ export default function LandingAuthGate({
                 </p>
               </div>
             </div>
+
+            <div className="p-4 rounded-2xl bg-slate-900 border border-purple-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="text-xs font-bold text-white">Join Our Faculty as a Trainer</h3>
+                <p className="text-[11px] text-slate-400">
+                  If you want to apply as a trainer, please upload your resume / CV.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMode('apply-trainer')}
+                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer flex-shrink-0"
+              >
+                <UploadCloud className="w-4 h-4" />
+                <span>Upload CV &amp; Apply</span>
+              </button>
+            </div>
           </div>
 
           <div className="lg:col-span-6">
             <div className="rounded-3xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-xl">
               <AuthFormPanel
                 isOpen={true}
-                initialMode={initialMode}
+                initialMode={selectedMode}
                 onAuthSuccess={onAuthSuccess}
               />
             </div>

@@ -34,7 +34,6 @@ export default function Sidebar({ activeTab, setActiveTab, isOpen, setIsOpen, cu
     { id: 'profile', label: 'Student Profile & Progress', icon: UserCheck },
     { id: 'documents', label: 'Lab Guides & Docs', icon: FolderDown },
     { id: 'payments', label: 'Payment Gateway', icon: CreditCard },
-    { id: 'admin-dashboard', label: 'Admin Operations', icon: Sliders, badge: 'Admin', highlight: true },
     { id: 'admin-security', label: 'Scale & Security (1M)', icon: ServerCog },
   ];
 
@@ -46,7 +45,6 @@ export default function Sidebar({ activeTab, setActiveTab, isOpen, setIsOpen, cu
     { id: 'videos', label: 'Video Lecture Vault', icon: PlaySquare },
     { id: 'exams', label: 'Exams & Certifications', icon: Award },
     { id: 'documents', label: 'Lab Guides & Docs', icon: FolderDown },
-    { id: 'admin-dashboard', label: 'Admin Operations', icon: Sliders, badge: 'Admin', highlight: true },
     { id: 'admin-security', label: 'Scale & Security (1M)', icon: ServerCog },
   ];
 

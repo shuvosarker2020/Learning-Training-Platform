@@ -623,3 +623,138 @@ test('12. Material Upload (.docx) & Multi-Format Reader (Book, Word, Flash, Slid
   assert.ok(readerRes.json.flashcards.length >= 2);
   assert.ok(readerRes.json.slides.length >= 1);
 });
+
+test('13. Gmail Format Validation, Trainer CV Upload Application & Admin Approval', async () => {
+  // Swapped name & invalid Gmail returns clear 400 validation error
+  const badGmailRes = await req('/api/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'flow1@gmail.com',
+      email: 'kentiktest',
+      role: 'student',
+      requireGmail: true,
+    }),
+  });
+  assert.equal(badGmailRes.status, 400);
+  assert.match(badGmailRes.json.error, /Invalid Gmail|email/i);
+
+  // Applicant submits Trainer application with uploaded CV on front page
+  const cvForm = new FormData();
+  cvForm.append('name', 'Dr. Hasan Mahmud');
+  cvForm.append('username', 'hasan.cv');
+  cvForm.append('email', 'hasan.mahmud@gmail.com');
+  cvForm.append('phone', '+8801799999999');
+  cvForm.append('password', 'TrainerCvPass123!');
+  cvForm.append('credentials', 'Ph.D., CCIE');
+  cvForm.append('cv', new Blob(['Resume of Dr. Hasan Mahmud - AI & Networking Lead'], { type: 'application/pdf' }), 'hasan-cv.pdf');
+
+  const applyRes = await req('/api/auth/apply-trainer', {
+    method: 'POST',
+    body: cvForm,
+  });
+  assert.equal(applyRes.status, 201);
+  const appId = applyRes.json.applicationId;
+
+  // Admin sees application, downloads CV, and approves trainer
+  const overviewRes = await req('/api/admin/overview', {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(overviewRes.status, 200);
+  assert.ok(overviewRes.json.trainerApplications.some((a) => a.id === appId));
+
+  const cvDl = await req(`/api/admin/trainer-applications/${appId}/cv`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(cvDl.status, 200);
+
+  const approveRes = await req(`/api/admin/trainer-applications/${appId}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(approveRes.status, 200);
+
+  // Approved trainer can sign in using their chosen username
+  const approvedLogin = await req('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier: 'hasan.cv', password: 'TrainerCvPass123!' }),
+  });
+  assert.equal(approvedLogin.status, 200);
+  assert.equal(approvedLogin.json.user.role, 'trainer');
+});
+
+test('14. Website Banners, Profile Notice Board, Custom Doc Categories & Admin Full Removal', async () => {
+  // Admin publishes a Website Banner declaration + notice
+  const createNotice = await req('/api/admin/notices', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({
+      title: 'Live Maintenance Window',
+      message: 'All batches resume at 09:00 AM GMT+6 tomorrow.',
+      severity: 'warning',
+      showAsBanner: true,
+      audience: 'all',
+    }),
+  });
+  assert.equal(createNotice.status, 201);
+  const noticeId = createNotice.json.notice.id;
+
+  const publicNotices = await req('/api/notices');
+  assert.equal(publicNotices.status, 200);
+  assert.ok(publicNotices.json.banners.some((b) => b.id === noticeId));
+  assert.ok(publicNotices.json.notices.some((n) => n.id === noticeId));
+
+  // Upload document with custom course category
+  const docForm = new FormData();
+  docForm.append('file', new Blob(['Robotics telemetry handbook content'], { type: 'text/plain' }), 'robotics-handbook.txt');
+  docForm.append('title', 'Robotics Telemetry Book');
+  docForm.append('course', 'AI-402');
+  docForm.append('courseCategory', 'Robotics & Edge AI');
+  docForm.append('category', 'Course Book / Textbook');
+
+  const docUpload = await req('/api/documents/upload', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: docForm,
+  });
+  assert.equal(docUpload.status, 201);
+  assert.equal(docUpload.json.document.courseCategory, 'Robotics & Edge AI');
+  const customDocId = docUpload.json.document.id;
+
+  // Admin creates & removes secondary admin, removes document, session, video, course, notice
+  const addSecAdmin = await req('/api/admin/users', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({
+      role: 'admin',
+      name: 'Ops Deputy Admin',
+      email: 'deputy.admin@ngntc.edu',
+      password: 'DeputyPass123!',
+    }),
+  });
+  assert.equal(addSecAdmin.status, 201);
+  const secAdminId = addSecAdmin.json.user.id;
+
+  const delSecAdmin = await req(`/api/admin/users/${secAdminId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(delSecAdmin.status, 200);
+
+  const delDoc = await req(`/api/admin/documents/${customDocId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(delDoc.status, 200);
+
+  const delSess = await req('/api/admin/sessions/sess-103', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(delSess.status, 200);
+
+  const delNotice = await req(`/api/admin/notices/${noticeId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(delNotice.status, 200);
+});

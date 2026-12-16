@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { CheckCircle2, X } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
+import SiteBannerBar from './components/SiteBannerBar';
+import WelcomeScheduleBanner from './components/WelcomeScheduleBanner';
 import Dashboard from './pages/Dashboard';
 import Courses from './pages/Courses';
 import LiveClass from './pages/LiveClass';
@@ -44,6 +47,8 @@ export default function App() {
   const [initialInviteCode, setInitialInviteCode] = useState('');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState('signin');
+  const [authSuccessBanner, setAuthSuccessBanner] = useState('');
+  const [noticeRefreshKey, setNoticeRefreshKey] = useState(0);
 
   const openAuthModal = (mode = 'signin') => {
     setAuthModalMode(mode);
@@ -98,11 +103,14 @@ export default function App() {
     }
   }, []);
 
-  const handleAuthSuccess = (userData, role) => {
+  const handleAuthSuccess = (userData, role, successBannerText = '') => {
     setCurrentUser(userData);
     setCurrentRole(role);
     setIsAuthenticated(true);
     setAuthChecking(false);
+    setAuthSuccessBanner(
+      successBannerText || `Signed in successfully! Welcome to NGNTC ULTRA AI, ${userData?.name}.`
+    );
     if (userData?.accessOptions) {
       setStudentAccessOptions(userData.accessOptions);
     }
@@ -182,6 +190,8 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
+      <SiteBannerBar refreshKey={noticeRefreshKey} />
+
       <div className="flex flex-1">
         <Sidebar
           activeTab={activeTab}
@@ -193,77 +203,23 @@ export default function App() {
 
         <main className="flex-1 lg:pl-64 min-w-0 flex flex-col justify-between">
           <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
-            {DEMO_SWITCH_ENABLED && (
-              <div className="mb-6 p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+            {authSuccessBanner && (
+              <div className="mb-4 p-3.5 rounded-xl bg-emerald-950/80 border border-emerald-700 text-emerald-300 text-xs font-mono flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-400">Active Persona:</span>
-                  <span
-                    className={`px-2 py-0.5 rounded font-bold uppercase ${
-                      currentRole === 'admin'
-                        ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                        : currentRole === 'trainer'
-                        ? 'bg-purple-950 text-purple-400 border border-purple-800'
-                        : 'bg-cyan-950 text-cyan-400 border border-cyan-800'
-                    }`}
-                  >
-                    {currentRole}: {currentUser.name}
-                  </span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span>{authSuccessBanner}</span>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-slate-500 mr-1">Switch:</span>
-
-                  <button
-                    onClick={() => handleDemoSwitch('student')}
-                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                      currentRole === 'student'
-                        ? 'bg-cyan-500 text-slate-950 font-bold shadow'
-                        : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
-                    }`}
-                  >
-                    Student (Alex)
-                  </button>
-
-                  <button
-                    onClick={() => handleDemoSwitch('trainer')}
-                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                      currentRole === 'trainer'
-                        ? 'bg-purple-500 text-white font-bold shadow'
-                        : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
-                    }`}
-                  >
-                    Trainer (Dr. Elena)
-                  </button>
-
-                  <button
-                    onClick={() => handleDemoSwitch('admin')}
-                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                      currentRole === 'admin'
-                        ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                        : 'bg-slate-950 text-amber-400 hover:text-amber-300 border border-amber-800/60'
-                    }`}
-                  >
-                    ★ Master Admin
-                  </button>
-
-                  <div className="w-[1px] h-4 bg-slate-800 mx-1 hidden sm:block" />
-
-                  <button
-                    onClick={() => setIsJoinModalOpen(true)}
-                    className="px-2.5 py-1 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-400 border border-cyan-800 cursor-pointer text-[11px]"
-                  >
-                    🔗 Join Link
-                  </button>
-
-                  <button
-                    onClick={() => openAuthModal('signup-student')}
-                    className="px-2.5 py-1 rounded-lg bg-purple-950 hover:bg-purple-900 text-purple-300 border border-purple-800 cursor-pointer text-[11px]"
-                  >
-                    + Sign Up (Gmail)
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setAuthSuccessBanner('')}
+                  className="p-1 rounded hover:bg-black/20 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             )}
+
+            <WelcomeScheduleBanner currentUser={currentUser} />
 
             {activeTab === 'dashboard' && (
               <Dashboard
@@ -278,6 +234,7 @@ export default function App() {
                 currentUser={currentUser}
                 onUpdateStudentAccess={(_id, newOptions) => setStudentAccessOptions(newOptions)}
                 onOpenAdminLogin={() => openAuthModal('signin')}
+                onNoticesChanged={() => setNoticeRefreshKey((k) => k + 1)}
               />
             )}
 

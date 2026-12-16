@@ -23,6 +23,11 @@ import {
   UserPlus,
   Trash2,
   ShieldAlert,
+  Megaphone,
+  BookOpen,
+  Video,
+  Download,
+  Check,
 } from 'lucide-react';
 import {
   INITIAL_STUDENTS_LIST,
@@ -31,10 +36,12 @@ import {
   INITIAL_EMAIL_DISPATCH_LOGS,
   CURRENT_ADMIN,
 } from '../data/mockData';
-import { apiRequest } from '../lib/api';
+import { apiRequest, getApiBase, getStoredToken } from '../lib/api';
+import NoticeBoardPanel from '../components/NoticeBoardPanel';
 
 const INITIAL_NEW_USER_FORM = {
   name: '',
+  username: '',
   email: '',
   password: '',
   track: 'AI-301: Enterprise AI & Autonomous Network Intelligence',
@@ -46,10 +53,17 @@ const INITIAL_NEW_USER_FORM = {
   assignedCourses: 'AI-301, NET-401',
 };
 
-export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onOpenAdminLogin }) {
+export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onOpenAdminLogin, onNoticesChanged }) {
   const [activeTab, setActiveTab] = useState('students');
   const [students, setStudents] = useState(INITIAL_STUDENTS_LIST);
   const [trainers, setTrainers] = useState(INITIAL_TRAINERS_LIST);
+  const [allUsers, setAllUsers] = useState([]);
+  const [documentsList, setDocumentsList] = useState([]);
+  const [coursesList, setCoursesList] = useState([]);
+  const [videosList, setVideosList] = useState([]);
+  const [sessionsList, setSessionsList] = useState([]);
+  const [noticesList, setNoticesList] = useState([]);
+  const [trainerApps, setTrainerApps] = useState([]);
   const [payments, setPayments] = useState(INITIAL_PAYMENTS_LIST);
   const [emailLogs, setEmailLogs] = useState(INITIAL_EMAIL_DISPATCH_LOGS);
   const [loading, setLoading] = useState(true);
@@ -63,7 +77,16 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
   const [addUserRole, setAddUserRole] = useState(null);
   const [newUserForm, setNewUserForm] = useState(INITIAL_NEW_USER_FORM);
   const [userToRemove, setUserToRemove] = useState(null);
+  const [itemToRemove, setItemToRemove] = useState(null);
   const [submittingUserAction, setSubmittingUserAction] = useState(false);
+
+  const [noticeForm, setNoticeForm] = useState({
+    title: '',
+    message: '',
+    severity: 'info',
+    showAsBanner: true,
+    audience: 'all',
+  });
 
   const [broadcastForm, setBroadcastForm] = useState({
     audience: 'all-students',
@@ -88,6 +111,13 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
       const data = await apiRequest('/admin/overview');
       if (Array.isArray(data.students)) setStudents(data.students);
       if (Array.isArray(data.trainers)) setTrainers(data.trainers);
+      if (Array.isArray(data.allUsers)) setAllUsers(data.allUsers);
+      if (Array.isArray(data.documents)) setDocumentsList(data.documents);
+      if (Array.isArray(data.courses)) setCoursesList(data.courses);
+      if (Array.isArray(data.videos)) setVideosList(data.videos);
+      if (Array.isArray(data.sessions)) setSessionsList(data.sessions);
+      if (Array.isArray(data.notices)) setNoticesList(data.notices);
+      if (Array.isArray(data.trainerApplications)) setTrainerApps(data.trainerApplications);
       if (Array.isArray(data.payments)) setPayments(data.payments);
       if (Array.isArray(data.emailLogs)) setEmailLogs(data.emailLogs);
     } catch (err) {
@@ -302,6 +332,85 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
     }
   };
 
+  const handleConfirmDeleteItem = async () => {
+    if (!itemToRemove) return;
+    setSubmittingUserAction(true);
+    try {
+      const data = await apiRequest(`/admin/${itemToRemove.endpoint}/${encodeURIComponent(itemToRemove.id)}`, {
+        method: 'DELETE',
+      });
+      await fetchOverview();
+      if (itemToRemove.endpoint === 'notices') onNoticesChanged?.();
+      setItemToRemove(null);
+      showToast(data.message || `${itemToRemove.kind} removed.`);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    } finally {
+      setSubmittingUserAction(false);
+    }
+  };
+
+  const handleCreateNotice = async (e) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/admin/notices', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...noticeForm,
+          kind: noticeForm.showAsBanner ? 'banner' : 'notice',
+        }),
+      });
+      setNoticeForm({ title: '', message: '', severity: 'info', showAsBanner: true, audience: 'all' });
+      await fetchOverview();
+      onNoticesChanged?.();
+      showToast('Declaration banner & notice published live!');
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  };
+
+  const handleToggleNoticeBanner = async (notice) => {
+    try {
+      await apiRequest(`/admin/notices/${notice.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ showAsBanner: !notice.showAsBanner }),
+      });
+      await fetchOverview();
+      onNoticesChanged?.();
+      showToast(notice.showAsBanner ? 'Removed from website top banner.' : 'Activated on website top banner.');
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  };
+
+  const handleApproveTrainerApp = async (appId) => {
+    try {
+      const data = await apiRequest(`/admin/trainer-applications/${appId}/approve`, { method: 'POST' });
+      await fetchOverview();
+      showToast(data.message || 'Trainer application approved!');
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  };
+
+  const handleDownloadCv = async (app) => {
+    try {
+      const resp = await fetch(`${getApiBase()}/admin/trainer-applications/${app.id}/cv`, {
+        headers: { Authorization: `Bearer ${getStoredToken()}` },
+      });
+      if (!resp.ok) throw new Error('Unable to download CV file.');
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = app.cvOriginalName || `${app.id}-cv.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    }
+  };
+
   const filteredStudents = students.filter(
     (s) =>
       s.name.toLowerCase().includes(studentSearch.toLowerCase()) ||
@@ -410,13 +519,23 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
           </button>
 
           <button
+            onClick={() => setActiveTab('content')}
+            className={`px-3 py-2 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'content' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Content, Schedules &amp; Users</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('payments')}
             className={`px-3 py-2 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'payments' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'text-slate-400 hover:text-white'
             }`}
           >
             <CreditCard className="w-3.5 h-3.5" />
-            <span>Payments &amp; Dues ({payments.length})</span>
+            <span>Payments ({payments.length})</span>
           </button>
 
           <button
@@ -425,8 +544,8 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
               activeTab === 'notifications' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'text-slate-400 hover:text-white'
             }`}
           >
-            <Mail className="w-3.5 h-3.5" />
-            <span>Email &amp; Broadcasts</span>
+            <Megaphone className="w-3.5 h-3.5" />
+            <span>Banners, Notices &amp; Email</span>
           </button>
         </div>
       </div>
@@ -717,6 +836,278 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
               </div>
             ))}
           </div>
+
+          <div className="pt-6 border-t border-slate-800 space-y-4">
+            <h3 className="text-sm font-mono font-bold uppercase tracking-wider text-white flex items-center gap-2">
+              <FileText className="w-4 h-4 text-cyan-400" />
+              Trainer CV / Resume Applications ({trainerApps.length})
+            </h3>
+            {trainerApps.length === 0 ? (
+              <p className="text-xs text-slate-400">No trainer CV applications uploaded yet.</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {trainerApps.map((app) => (
+                  <div key={app.id} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <strong className="text-white text-sm block">{app.name}</strong>
+                        <span className="text-slate-400 font-mono text-[11px] block">
+                          @{app.username} • {app.email} {app.phone ? `• ${app.phone}` : ''}
+                        </span>
+                        <span className="text-purple-400 text-[11px] block mt-0.5">{app.credentials}</span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                          app.status === 'Approved'
+                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                            : 'bg-amber-950 text-amber-400 border border-amber-800'
+                        }`}
+                      >
+                        {app.status}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between font-mono text-[11px]">
+                      <span className="truncate text-slate-300">CV: {app.cvOriginalName} ({app.cvSize})</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCv(app)}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-400 flex items-center gap-1 cursor-pointer flex-shrink-0"
+                      >
+                        <Download className="w-3 h-3" /> CV
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      {app.status !== 'Approved' && (
+                        <button
+                          type="button"
+                          onClick={() => handleApproveTrainerApp(app.id)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Approve Trainer
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItemToRemove({
+                            kind: 'Trainer Application',
+                            id: app.id,
+                            label: `${app.name} (${app.cvOriginalName})`,
+                            endpoint: 'trainer-applications',
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 font-mono flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'content' && (
+        <div className="space-y-6">
+          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-mono font-bold uppercase tracking-wider text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-cyan-400" />
+                  All Platform Users ({allUsers.length}) — Add &amp; Remove Any User
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Manage students, trainers, and administrators across the platform.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => openAddUserModal('student')}
+                  className="px-3 py-1.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs flex items-center gap-1 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Add Student
+                </button>
+                <button
+                  onClick={() => openAddUserModal('trainer')}
+                  className="px-3 py-1.5 rounded-xl bg-purple-600 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Add Trainer
+                </button>
+                <button
+                  onClick={() => openAddUserModal('admin')}
+                  className="px-3 py-1.5 rounded-xl bg-amber-600 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Add Admin
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-800 max-h-72 overflow-y-auto text-xs">
+              {allUsers.map((u) => (
+                <div key={u.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="font-bold text-white mr-2">{u.name}</span>
+                    <span className="text-cyan-400 font-mono mr-2">@{u.username}</span>
+                    <span className="text-slate-400 font-mono">{u.email}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono uppercase text-[10px]">
+                      {u.role}
+                    </span>
+                    {u.id !== currentUser?.id && (
+                      <button
+                        type="button"
+                        onClick={() => setUserToRemove(u)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 font-mono text-[11px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" /> Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <h3 className="text-sm font-mono font-bold uppercase text-white flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-rose-400" />
+                Live Class Schedules ({sessionsList.length})
+              </h3>
+              <div className="divide-y divide-slate-800 max-h-64 overflow-y-auto text-xs">
+                {sessionsList.map((s) => (
+                  <div key={s.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <strong className="text-white block truncate">{s.title}</strong>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {s.instructor} • {s.date} ({s.time})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItemToRemove({
+                          kind: 'Live Schedule',
+                          id: s.id,
+                          label: s.title,
+                          endpoint: 'sessions',
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 font-mono text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" /> Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <h3 className="text-sm font-mono font-bold uppercase text-white flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-cyan-400" />
+                Courses ({coursesList.length})
+              </h3>
+              <div className="divide-y divide-slate-800 max-h-64 overflow-y-auto text-xs">
+                {coursesList.map((c) => (
+                  <div key={c.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <strong className="text-white block truncate">{c.code}: {c.title}</strong>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {c.scheduleStatus} • {c.instructor} • {c.price}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItemToRemove({
+                          kind: 'Course',
+                          id: c.id,
+                          label: `${c.code}: ${c.title}`,
+                          endpoint: 'courses',
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 font-mono text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" /> Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <h3 className="text-sm font-mono font-bold uppercase text-white flex items-center gap-2">
+                <FileText className="w-4 h-4 text-emerald-400" />
+                Uploaded Books &amp; Documents ({documentsList.length})
+              </h3>
+              <div className="divide-y divide-slate-800 max-h-64 overflow-y-auto text-xs">
+                {documentsList.map((d) => (
+                  <div key={d.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <strong className="text-white block truncate">{d.title}</strong>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {d.course} • {d.courseCategory || d.category} • {d.size}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItemToRemove({
+                          kind: 'Document Material',
+                          id: d.id,
+                          label: d.title,
+                          endpoint: 'documents',
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 font-mono text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" /> Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <h3 className="text-sm font-mono font-bold uppercase text-white flex items-center gap-2">
+                <Video className="w-4 h-4 text-purple-400" />
+                Video Lectures ({videosList.length})
+              </h3>
+              <div className="divide-y divide-slate-800 max-h-64 overflow-y-auto text-xs">
+                {videosList.map((v) => (
+                  <div key={v.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <strong className="text-white block truncate">{v.title}</strong>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {v.course} • {v.duration}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItemToRemove({
+                          kind: 'Video Lecture',
+                          id: v.id,
+                          label: v.title,
+                          endpoint: 'videos',
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 font-mono text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" /> Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -866,7 +1257,128 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
       )}
 
       {activeTab === 'notifications' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+              <h2 className="text-sm font-mono font-bold uppercase tracking-wider text-white flex items-center gap-2">
+                <Megaphone className="w-4 h-4 text-cyan-400" />
+                Publish Website Banner Declaration &amp; Notice Board Post
+              </h2>
+              <form onSubmit={handleCreateNotice} className="space-y-3 text-xs">
+                <div>
+                  <label className="block text-slate-400 font-mono mb-1">Declaration / Notice Title</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Holiday Notice or New Scholarship Batch"
+                    value={noticeForm.title}
+                    onChange={(e) => setNoticeForm({ ...noticeForm, title: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-mono mb-1">Declaration Message</label>
+                  <textarea
+                    rows={3}
+                    required
+                    placeholder="Enter text to show on the website banner and every profile's Notice Board..."
+                    value={noticeForm.message}
+                    onChange={(e) => setNoticeForm({ ...noticeForm, message: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-400 font-mono mb-1">Audience</label>
+                    <select
+                      value={noticeForm.audience}
+                      onChange={(e) => setNoticeForm({ ...noticeForm, audience: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200"
+                    >
+                      <option value="all">Everyone (Website + All Profiles)</option>
+                      <option value="student">Students Only</option>
+                      <option value="trainer">Trainers Only</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 font-mono mb-1">Banner Severity</label>
+                    <select
+                      value={noticeForm.severity}
+                      onChange={(e) => setNoticeForm({ ...noticeForm, severity: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200"
+                    >
+                      <option value="info">Info / Announcement</option>
+                      <option value="success">Success / Good News</option>
+                      <option value="warning">Important Reminder</option>
+                      <option value="urgent">Urgent Alert</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-300 font-mono cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={noticeForm.showAsBanner}
+                    onChange={(e) => setNoticeForm({ ...noticeForm, showAsBanner: e.target.checked })}
+                  />
+                  <span>Display prominently as Website Top Announcement Banner</span>
+                </label>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 font-bold text-xs cursor-pointer"
+                >
+                  Publish Declaration / Notice
+                </button>
+              </form>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+              <h3 className="text-sm font-mono font-bold uppercase text-white">
+                Manage Active Banners &amp; Notices ({noticesList.length})
+              </h3>
+              <div className="divide-y divide-slate-800 max-h-72 overflow-y-auto text-xs">
+                {noticesList.map((n) => (
+                  <div key={n.id} className="py-2.5 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <strong className="text-white block">{n.title}</strong>
+                      <p className="text-slate-400 line-clamp-2 text-[11px]">{n.message}</p>
+                      <span className="text-[10px] font-mono text-cyan-400">
+                        Audience: {n.audience} • Banner: {n.showAsBanner ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleNoticeBanner(n)}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-400 text-[10px] font-mono cursor-pointer"
+                      >
+                        {n.showAsBanner ? 'Hide Banner' : 'Show Banner'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItemToRemove({
+                            kind: 'Banner / Notice',
+                            id: n.id,
+                            label: n.title,
+                            endpoint: 'notices',
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-rose-950/70 text-rose-400 border border-rose-800/60 text-[10px] font-mono cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <NoticeBoardPanel title="Admin Profile Notice Board" />
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <h2 className="text-sm font-mono font-bold uppercase tracking-wider text-white flex items-center gap-2">
               <Send className="w-4 h-4 text-cyan-400" />
@@ -972,6 +1484,7 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
               ))}
             </div>
           </div>
+        </div>
         </div>
       )}
 
@@ -1127,7 +1640,7 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
             </div>
 
             <form onSubmit={handleCreateUser} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-400 font-mono mb-1">Full Name</label>
                   <input
@@ -1137,6 +1650,16 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
                     value={newUserForm.name}
                     onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-mono mb-1">Username</label>
+                  <input
+                    type="text"
+                    placeholder="auto if blank"
+                    value={newUserForm.username}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, username: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
                   />
                 </div>
                 <div>
@@ -1258,9 +1781,48 @@ export default function AdminDashboard({ onUpdateStudentAccess, currentUser, onO
                   ? 'Saving to Database...'
                   : addUserRole === 'trainer'
                   ? 'Create Faculty Trainer Account'
+                  : addUserRole === 'admin'
+                  ? 'Create Administrator Account'
                   : 'Create Student Account'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {itemToRemove && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-rose-500/40 p-6 shadow-2xl space-y-4 text-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-950 border border-rose-800 text-rose-400">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">Remove {itemToRemove.kind}?</h3>
+                <p className="text-xs text-slate-400 font-mono">{itemToRemove.id}</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Permanently remove <strong className="text-white">{itemToRemove.label}</strong> from the platform?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setItemToRemove(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingUserAction}
+                onClick={handleConfirmDeleteItem}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{submittingUserAction ? 'Removing...' : 'Confirm Remove'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
