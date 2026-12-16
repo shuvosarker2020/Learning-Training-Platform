@@ -17,6 +17,7 @@ export default function StudentProfile({ currentUser }) {
   const [activeTab, setActiveTab] = useState('overview');
   const [profile, setProfile] = useState(currentUser || CURRENT_STUDENT);
   const [submissions, setSubmissions] = useState([]);
+  const [catalogCourses, setCatalogCourses] = useState(COURSES);
   const [feedbackMsg, setFeedbackMsg] = useState('');
 
   useEffect(() => {
@@ -25,6 +26,14 @@ export default function StudentProfile({ currentUser }) {
       .then((res) => {
         if (res.user) setProfile(res.user);
         if (Array.isArray(res.submissions)) setSubmissions(res.submissions);
+      })
+      .catch(() => {});
+
+    apiRequest('/courses')
+      .then((res) => {
+        if (Array.isArray(res.courses) && res.courses.length) {
+          setCatalogCourses(res.courses);
+        }
       })
       .catch(() => {});
   }, [currentUser?.id]);
@@ -96,6 +105,8 @@ export default function StudentProfile({ currentUser }) {
               {profile.headline || 'Senior Systems & Network Engineer Trainee'}
             </p>
             <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-400 pt-1">
+              <span className="text-cyan-400 font-bold">@{profile.username || (profile.email || '').split('@')[0]}</span>
+              <span>•</span>
               <span className="flex items-center gap-1">
                 <Mail className="w-3.5 h-3.5 text-slate-500" /> {profile.email}
               </span>
@@ -230,12 +241,21 @@ export default function StudentProfile({ currentUser }) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {COURSES.map((course) => (
+              {catalogCourses.map((course) => (
                 <div key={course.id} className="p-5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-950 text-cyan-400 border border-cyan-800">
-                      {course.code}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-950 text-cyan-400 border border-cyan-800">
+                        {course.code}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                        course.scheduleStatus === 'Upcoming'
+                          ? 'bg-amber-950 text-amber-400 border-amber-800'
+                          : 'bg-emerald-950 text-emerald-400 border-emerald-800'
+                      }`}>
+                        {course.scheduleStatus || 'Ongoing'}
+                      </span>
+                    </div>
                     <span className="text-xs font-mono font-bold text-slate-200">{course.progress}% Completed</span>
                   </div>
                   <h3 className="text-sm font-bold text-white">{course.title}</h3>

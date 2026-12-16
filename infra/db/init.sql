@@ -9,6 +9,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  username TEXT,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT,
   role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'trainer', 'admin')),
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username)) WHERE username IS NOT NULL;
 
 -- 2. Courses & Curricula
 CREATE TABLE IF NOT EXISTS courses (
@@ -53,6 +55,8 @@ CREATE TABLE IF NOT EXISTS courses (
   thumbnail TEXT,
   description TEXT,
   syllabus JSONB NOT NULL DEFAULT '[]'::jsonb,
+  schedule_status TEXT NOT NULL DEFAULT 'Ongoing',
+  start_date TEXT NOT NULL DEFAULT 'Active Cohort',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -96,6 +100,39 @@ CREATE TABLE IF NOT EXISTS live_sessions (
   meeting_url TEXT NOT NULL,
   passcode TEXT,
   attendees_count INTEGER DEFAULT 0,
+  require_trainer_approval BOOLEAN DEFAULT TRUE,
+  mute_all BOOLEAN DEFAULT FALSE,
+  recording_active BOOLEAN DEFAULT FALSE,
+  shared_info JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 5b. Live Session Participant Permissions & Controls (Trainer Allow / Mute / Hand)
+CREATE TABLE IF NOT EXISTS session_access (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_name TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Allowed', 'Denied')),
+  mic_muted BOOLEAN DEFAULT TRUE,
+  hand_raised BOOLEAN DEFAULT FALSE,
+  decided_by TEXT,
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(session_id, user_id)
+);
+
+-- 5c. Live Session Recordings
+CREATE TABLE IF NOT EXISTS session_recordings (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  instructor TEXT NOT NULL,
+  started_by TEXT,
+  duration_seconds INTEGER DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Recording',
+  document_id TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -221,5 +258,25 @@ CREATE TABLE IF NOT EXISTS email_logs (
   time_label TEXT NOT NULL,
   status TEXT NOT NULL,
   provider TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 13. ULTRA AI Support Chat & Multi-Channel Escalation Queries
+CREATE TABLE IF NOT EXISTS support_queries (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  user_name TEXT NOT NULL,
+  user_email TEXT,
+  question TEXT NOT NULL,
+  system_reply TEXT NOT NULL,
+  confidence INTEGER DEFAULT 100,
+  escalated BOOLEAN DEFAULT FALSE,
+  concern_person TEXT,
+  concern_role TEXT,
+  concern_email TEXT,
+  concern_telegram TEXT,
+  concern_whatsapp TEXT,
+  channels_dispatched JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'Answered',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

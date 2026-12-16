@@ -11,7 +11,9 @@ import {
   BookOpen,
   Star,
   AlertCircle,
+  Share2,
 } from 'lucide-react';
+import ShareMeetingModal from '../components/ShareMeetingModal';
 import { CURRENT_TRAINER, MEETING_PROVIDERS, TRAINER_STUDENTS_ROSTER, COURSES } from '../data/mockData';
 import { apiRequest, getStoredToken } from '../lib/api';
 
@@ -31,6 +33,7 @@ export default function TrainerStudio({ currentUser, setActiveTab: setMainTab })
   });
 
   const [generatedSession, setGeneratedSession] = useState(null);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -334,6 +337,14 @@ export default function TrainerStudio({ currentUser, setActiveTab: setMainTab })
                       <span>{copied ? 'Copied Joining URL to Clipboard!' : 'Copy Joining Link'}</span>
                     </button>
 
+                    <button
+                      onClick={() => setIsShareModalOpen(true)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer shadow"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share via WhatsApp &amp; SMS</span>
+                    </button>
+
                     <a
                       href={generatedSession.meetingUrl}
                       target="_blank"
@@ -468,6 +479,12 @@ export default function TrainerStudio({ currentUser, setActiveTab: setMainTab })
           </div>
         </div>
       )}
+
+      <ShareMeetingModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        session={generatedSession}
+      />
     </div>
   );
 }

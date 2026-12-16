@@ -18,9 +18,11 @@ import { apiRequest, getApiBase } from '../lib/api';
 export default function Courses({ setActiveTab, selectedCourse }) {
   const [courses, setCourses] = useState(COURSES);
   const [activeCategory, setActiveCategory] = useState('All');
+  const [scheduleFilter, setScheduleFilter] = useState('All');
+  const [enrollStatusMsg, setEnrollStatusMsg] = useState('');
   const [expandedSyllabus, setExpandedSyllabus] = useState(selectedCourse?.id || 'ngn-ai-301');
 
-  useEffect(() => {
+  const fetchCourses = () => {
     apiRequest('/courses')
       .then((res) => {
         if (Array.isArray(res.courses) && res.courses.length) {
@@ -28,13 +30,34 @@ export default function Courses({ setActiveTab, selectedCourse }) {
         }
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetchCourses();
   }, []);
 
   const categories = ['All', 'Artificial Intelligence', 'Networking', 'Systems & Cloud', 'Cybersecurity'];
 
-  const filteredCourses = activeCategory === 'All'
-    ? courses
-    : courses.filter((c) => c.track === activeCategory);
+  const filteredCourses = courses.filter((c) => {
+    const catMatch = activeCategory === 'All' || c.track === activeCategory;
+    const isUp = c.scheduleStatus === 'Upcoming';
+    const schedMatch =
+      scheduleFilter === 'All' ||
+      (scheduleFilter === 'Ongoing' && !isUp) ||
+      (scheduleFilter === 'Upcoming' && isUp);
+    return catMatch && schedMatch;
+  });
+
+  const handleEnrollCourse = async (courseId) => {
+    try {
+      const res = await apiRequest(`/courses/${courseId}/enroll`, { method: 'POST' });
+      setEnrollStatusMsg(res.message || 'Course enrollment saved.');
+      fetchCourses();
+      setTimeout(() => setEnrollStatusMsg(''), 3500);
+    } catch (err) {
+      setEnrollStatusMsg(err.message || 'Please sign in to enroll.');
+    }
+  };
 
   const toggleSyllabus = (courseId) => {
     setExpandedSyllabus(expandedSyllabus === courseId ? null : courseId);
@@ -56,22 +79,46 @@ export default function Courses({ setActiveTab, selectedCourse }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setActiveCategory(cat)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                activeCategory === cat
-                  ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/20'
-                  : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
+        <div className="flex flex-col items-start md:items-end gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {['All', 'Ongoing', 'Upcoming'].map((st) => (
+              <button
+                key={st}
+                onClick={() => setScheduleFilter(st)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
+                  scheduleFilter === st
+                    ? 'bg-emerald-600 text-white shadow'
+                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                {st === 'All' ? 'All Schedules' : `${st} Courses`}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setActiveCategory(cat)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  activeCategory === cat
+                    ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/20'
+                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
+
+      {enrollStatusMsg && (
+        <div className="p-3 rounded-xl bg-emerald-950/70 border border-emerald-800 text-emerald-400 text-xs font-mono">
+          {enrollStatusMsg}
+        </div>
+      )}
 
       <div className="space-y-6">
         {filteredCourses.map((course) => {
@@ -99,9 +146,22 @@ export default function Courses({ setActiveTab, selectedCourse }) {
 
                 <div className="flex-1 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-cyan-400 tracking-wider uppercase">
-                      {course.track} • Level: {course.level}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-cyan-400 tracking-wider uppercase">
+                        {course.track} • Level: {course.level}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                          course.scheduleStatus === 'Upcoming'
+                            ? 'bg-amber-950 text-amber-400 border-amber-800'
+                            : 'bg-emerald-950 text-emerald-400 border-emerald-800'
+                        }`}
+                      >
+                        {course.scheduleStatus === 'Upcoming'
+                          ? `Upcoming • ${course.startDate || 'Next Batch'}`
+                          : 'Ongoing Active Course'}
+                      </span>
+                    </div>
                     <div className="flex items-center gap-1 text-amber-400 text-xs font-bold font-mono">
                       <Star className="w-3.5 h-3.5 fill-amber-400" />
                       <span>{course.rating}</span>
@@ -142,9 +202,19 @@ export default function Courses({ setActiveTab, selectedCourse }) {
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-slate-400">Enrolled Progress:</span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-mono text-slate-400">Progress:</span>
                       <span className="text-xs font-mono font-bold text-cyan-400">{course.progress}%</span>
+                      <button
+                        onClick={() => handleEnrollCourse(course.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                          course.enrolled
+                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                            : 'bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950'
+                        }`}
+                      >
+                        {course.enrolled ? 'Enrolled' : course.scheduleStatus === 'Upcoming' ? 'Pre-Enroll' : 'Enroll Now'}
+                      </button>
                     </div>
                   </div>
                 </div>

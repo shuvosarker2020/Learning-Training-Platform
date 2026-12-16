@@ -51,6 +51,7 @@ export async function seedIfEmpty() {
     {
       id: 'ADM-001-EXEC',
       name: 'Marcus Sterling',
+      username: 'admin',
       email: 'admin@ngntc.edu',
       password_hash: adminPassHash,
       role: 'admin',
@@ -66,6 +67,7 @@ export async function seedIfEmpty() {
     {
       id: 'TRN-5012-FAC',
       name: 'Dr. Elena Rostova',
+      username: 'elena.rostova',
       email: 'elena.rostova@faculty.ngntc.edu',
       password_hash: trainerPassHash,
       role: 'trainer',
@@ -104,6 +106,7 @@ export async function seedIfEmpty() {
     {
       id: 'TRN-5013-FAC',
       name: 'Engr. Marcus Vance',
+      username: 'marcus.vance',
       email: 'marcus.vance@faculty.ngntc.edu',
       password_hash: trainerPassHash,
       role: 'trainer',
@@ -118,6 +121,7 @@ export async function seedIfEmpty() {
     {
       id: 'TRN-5014-FAC',
       name: 'Sarah Jenkins',
+      username: 'sarah.jenkins',
       email: 'sarah.jenkins@faculty.ngntc.edu',
       password_hash: trainerPassHash,
       role: 'trainer',
@@ -132,6 +136,7 @@ export async function seedIfEmpty() {
     {
       id: 'TRN-5015-FAC',
       name: 'Dmitri Volkov',
+      username: 'dmitri.volkov',
       email: 'dmitri.volkov@faculty.ngntc.edu',
       password_hash: trainerPassHash,
       role: 'trainer',
@@ -146,6 +151,7 @@ export async function seedIfEmpty() {
     {
       id: 'NGN-9842-SEC',
       name: 'Alex Rahman',
+      username: 'alex.rahman',
       email: 'alex.rahman@enterprise.ngntc.edu',
       password_hash: studentPassHash,
       role: 'student',
@@ -252,14 +258,15 @@ export async function seedIfEmpty() {
   ];
 
   for (const u of users) {
+    const derivedUsername = u.username || u.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '');
     await dbRun(
       `INSERT INTO users (
-        id, name, email, password_hash, role, avatar, headline, title, department, bio,
+        id, name, username, email, password_hash, role, avatar, headline, title, department, bio,
         credentials, auth_provider, security_level, assigned_batch, enrolled_track,
         overall_progress, credits_earned, certificates_earned, access_options, skills, profile_meta
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        u.id, u.name, u.email, u.password_hash, u.role, u.avatar,
+        u.id, u.name, derivedUsername, u.email, u.password_hash, u.role, u.avatar,
         u.headline || null, u.title || null, u.department || null, u.bio || null,
         u.credentials || null, u.auth_provider || 'local',
         u.security_level || 'Level-3 Zero Trust Verified',
@@ -586,4 +593,87 @@ export async function seedIfEmpty() {
   }
 
   return true;
+}
+
+/**
+ * Ensures idempotent upgrade data (usernames backfill + upcoming courses) runs safely on existing live databases.
+ */
+export async function ensureUpgradeCatalogData() {
+  const defaultUsernames = [
+    ['ADM-001-EXEC', 'admin'],
+    ['TRN-5012-FAC', 'elena.rostova'],
+    ['TRN-5013-FAC', 'marcus.vance'],
+    ['TRN-5014-FAC', 'sarah.jenkins'],
+    ['TRN-5015-FAC', 'dmitri.volkov'],
+    ['NGN-9842-SEC', 'alex.rahman'],
+    ['NGN-9843-SEC', 'tariq.mansoor'],
+    ['NGN-9844-SEC', 'chloe.vane'],
+    ['NGN-9845-SEC', 'liam.oconnor'],
+    ['NGN-9846-GGL', 'shuvosarker2020'],
+  ];
+  for (const [id, uname] of defaultUsernames) {
+    await dbRun(`UPDATE users SET username = ? WHERE id = ? AND (username IS NULL OR username = '')`, [uname, id]).catch(() => {});
+  }
+
+  const upcomingCourses = [
+    {
+      id: 'ngn-ai-402',
+      code: 'AI-402',
+      title: 'ULTRA AI Multi-Agent Systems & Autonomous Operations',
+      track: 'Artificial Intelligence',
+      badge: 'Upcoming Batch',
+      level: 'Expert',
+      duration: '10 Weeks (60 Hours)',
+      instructor: 'Dr. Elena Rostova',
+      instructor_title: 'Principal AI Research Scientist, MIT / ex-DeepMind',
+      instructor_avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=200',
+      rating: 4.98,
+      enrolled_count: 3420,
+      price: '$950',
+      thumbnail: 'https://images.unsplash.com/photo-1677442136019-21780ecad995?auto=format&fit=crop&q=80&w=600',
+      description: 'Design production multi-agent AI orchestrators, tool-calling reasoning pipelines, RAG vector telemetry indexes, and autonomous NOC remediation bots.',
+      schedule_status: 'Upcoming',
+      start_date: 'Starts Jan 12, 2027',
+      syllabus: JSON.stringify([
+        { week: 'Week 1 - 3', title: 'Multi-Agent Orchestration & Tool Use', topics: ['Agentic State Graphs & Memory', 'Deterministic Verification Loops', 'Tool-Calling Guardrails'] },
+        { week: 'Week 4 - 7', title: 'Enterprise RAG & Real-Time Vector Pipelines', topics: ['Hybrid Vector + BM25 Search', 'Low-Latency Embedding Serving', 'Grounded Citation Verification'] },
+        { week: 'Week 8 - 10', title: 'Capstone: NGNTC ULTRA AI Platform Assistant', topics: ['Multi-Channel Escalation Workflows', 'Telemetry Integration', 'Scale & Latency Auditing'] },
+      ]),
+    },
+    {
+      id: 'ngn-net-502',
+      code: 'NET-502',
+      title: 'Quantum-Safe Cryptography & 6G Optical Core',
+      track: 'Networking',
+      badge: 'Upcoming Batch',
+      level: 'Expert',
+      duration: '12 Weeks (72 Hours)',
+      instructor: 'Engr. Marcus Vance',
+      instructor_title: 'Chief Network Architect, CCIE #49284 & 3GPP Delegate',
+      instructor_avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200',
+      rating: 4.94,
+      enrolled_count: 2890,
+      price: '$980',
+      thumbnail: 'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&q=80&w=600',
+      description: 'Engineer NIST post-quantum TLS/IPsec tunnels, coherent optical DWDM transport, and AI-assisted 6G terahertz radio access fabrics.',
+      schedule_status: 'Upcoming',
+      start_date: 'Starts Jan 25, 2027',
+      syllabus: JSON.stringify([
+        { week: 'Week 1 - 4', title: 'Post-Quantum Key Encapsulation (ML-KEM / ML-DSA)', topics: ['Hybrid X25519+Kyber Handshakes', 'IPsec QKD Integration', 'Zero-Downtime PKI Migration'] },
+        { week: 'Week 5 - 8', title: 'Optical 800G ZR+ & Coherent DWDM', topics: ['Flex-Grid ROADM Routing', 'Photonic Telemetry Streaming', 'Sub-Millisecond Optical Restoration'] },
+        { week: 'Week 9 - 12', title: '6G Open-RAN & Autonomous Slice Assurance', topics: ['Non-Real-Time RIC xApps', 'Sub-ms URLLC Slicing', 'Global Carrier Interconnect Lab'] },
+      ]),
+    },
+  ];
+
+  for (const c of upcomingCourses) {
+    const exists = await dbGet('SELECT id FROM courses WHERE id = ?', [c.id]);
+    if (!exists) {
+      await dbRun(
+        `INSERT INTO courses (id, code, title, track, badge, level, duration, instructor, instructor_title, instructor_avatar, rating, enrolled_count, price, thumbnail, description, syllabus, schedule_status, start_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [c.id, c.code, c.title, c.track, c.badge, c.level, c.duration, c.instructor, c.instructor_title, c.instructor_avatar, c.rating, c.enrolled_count, c.price, c.thumbnail, c.description, c.syllabus, c.schedule_status, c.start_date]
+      );
+    }
+  }
 }

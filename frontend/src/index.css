@@ -185,13 +185,15 @@
 [data-theme-mode="light"] .bg-rose-600,
 [data-theme-mode="light"] .bg-emerald-600,
 [data-theme-mode="light"] .bg-emerald-500,
+[data-theme-mode="light"] .bg-sky-600,
+[data-theme-mode="light"] .bg-amber-600,
 [data-theme-mode="light"] .bg-blue-600 {
   color: #ffffff !important;
 }
 
 /* Text Hierarchy */
 [data-theme-mode="light"] .text-slate-100,
-[data-theme-mode="light"] .text-white:not(.bg-purple-600):not(.bg-purple-500):not(.from-purple-500):not(.bg-rose-500):not(.bg-rose-600):not(.bg-emerald-600):not(.bg-blue-600) {
+[data-theme-mode="light"] .text-white:not(.bg-purple-600):not(.bg-purple-500):not(.from-purple-500):not(.bg-rose-500):not(.bg-rose-600):not(.bg-emerald-600):not(.bg-emerald-500):not(.bg-sky-600):not(.bg-amber-600):not(.bg-blue-600) {
   color: var(--theme-text) !important;
 }
 

@@ -23,7 +23,7 @@ import {
   createSqliteBackup,
   closeDatabase,
 } from './config/database.js';
-import { seedIfEmpty } from './db/seed.js';
+import { seedIfEmpty, ensureUpgradeCatalogData } from './db/seed.js';
 import {
   initCache,
   cacheGet,
@@ -33,6 +33,13 @@ import {
   closeCache,
 } from './services/cache.js';
 import { dispatchEmail } from './services/mailer.js';
+import {
+  escalateQueryMultiChannel,
+  dispatchWhatsappNotification,
+  dispatchSmsNotification,
+} from './services/notifier.js';
+import { resolveSystemCourseQuery } from './services/courseAssistant.js';
+import { readMaterialText, buildMultiFormatMaterial } from './services/documentReader.js';
 import { startScheduler, stopScheduler, runPaymentDueSweep } from './services/scheduler.js';
 import {
   generateAuthToken,
@@ -66,6 +73,7 @@ function sanitizeUser(row) {
   return {
     id: row.id,
     name: row.name,
+    username: row.username || (row.email ? row.email.split('@')[0].toLowerCase() : ''),
     email: row.email,
     role: row.role,
     avatar: row.avatar,
@@ -107,9 +115,44 @@ async function generateUniqueUserId(prefix, suffix) {
 }
 
 /**
+ * Normalizes and ensures a unique lowercase username for local/OAuth login.
+ */
+async function generateUniqueUsername(preferred, email, name) {
+  let base = String(preferred || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '');
+
+  if (!base && email) {
+    base = String(email).split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  }
+  if (!base && name) {
+    base = String(name).trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9._-]/g, '');
+  }
+  base = (base || `user${crypto.randomInt(100, 999)}`).slice(0, 28);
+
+  if (preferred) {
+    const taken = await dbGet('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [base]);
+    if (taken) {
+      const err = new Error('This username is already taken. Please choose another.');
+      err.status = 409;
+      throw err;
+    }
+    return base;
+  }
+
+  for (let i = 0; i < 6; i += 1) {
+    const candidate = i === 0 ? base : `${base}${crypto.randomInt(10, 9999)}`;
+    const taken = await dbGet('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [candidate]);
+    if (!taken) return candidate;
+  }
+  return `${base.slice(0, 18)}_${crypto.randomBytes(2).toString('hex')}`;
+}
+
+/**
  * Creates a student user record along with initial enrollment, invoice, and welcome email.
  */
-async function provisionStudentAccount({ name, email, password, track, batch, paymentStatus = 'Pending' }) {
+async function provisionStudentAccount({ name, username, email, password, track, batch, paymentStatus = 'Pending' }) {
   const normalizedEmail = email.trim().toLowerCase();
   const existing = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
   if (existing) {
@@ -118,6 +161,7 @@ async function provisionStudentAccount({ name, email, password, track, batch, pa
     throw err;
   }
 
+  const finalUsername = await generateUniqueUsername(username, normalizedEmail, name);
   const passwordHash = await bcrypt.hash(password, 10);
   const newStudentId = await generateUniqueUserId('NGN', 'SEC');
   const chosenTrack = track || 'AI-301: Enterprise AI & Autonomous Network Intelligence';
@@ -139,11 +183,11 @@ async function provisionStudentAccount({ name, email, password, track, batch, pa
 
   await dbRun(
     `INSERT INTO users (
-      id, name, email, password_hash, role, avatar, headline, assigned_batch, enrolled_track,
+      id, name, username, email, password_hash, role, avatar, headline, assigned_batch, enrolled_track,
       overall_progress, credits_earned, certificates_earned, access_options, skills, profile_meta
-    ) VALUES (?, ?, ?, ?, 'student', ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, 'student', ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)`,
     [
-      newStudentId, name.trim(), normalizedEmail, passwordHash, avatar,
+      newStudentId, name.trim(), finalUsername, normalizedEmail, passwordHash, avatar,
       'Systems & Network Engineering Trainee', assignedBatch, chosenTrack, accessOptions, defaultSkills,
       JSON.stringify({ enrolledDate: new Date().toISOString().slice(0, 10), certificationsEarned: [], courseCompleted: false }),
     ]
@@ -194,7 +238,7 @@ async function provisionStudentAccount({ name, email, password, track, batch, pa
 /**
  * Creates a faculty trainer account and dispatches activation email.
  */
-async function provisionTrainerAccount({ name, email, password, title, department, credentials, bio, assignedCourses }) {
+async function provisionTrainerAccount({ name, username, email, password, title, department, credentials, bio, assignedCourses }) {
   const normalizedEmail = email.trim().toLowerCase();
   const existing = await dbGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
   if (existing) {
@@ -203,6 +247,7 @@ async function provisionTrainerAccount({ name, email, password, title, departmen
     throw err;
   }
 
+  const finalUsername = await generateUniqueUsername(username, normalizedEmail, name);
   const passwordHash = await bcrypt.hash(password || crypto.randomBytes(12).toString('hex'), 10);
   const newTrainerId = await generateUniqueUserId('TRN', 'FAC');
   const avatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(name.trim())}&background=7e22ce&color=fff&size=200`;
@@ -214,10 +259,10 @@ async function provisionTrainerAccount({ name, email, password, title, departmen
 
   await dbRun(
     `INSERT INTO users (
-      id, name, email, password_hash, role, avatar, title, department, bio, credentials, profile_meta
-    ) VALUES (?, ?, ?, ?, 'trainer', ?, ?, ?, ?, ?, ?)`,
+      id, name, username, email, password_hash, role, avatar, title, department, bio, credentials, profile_meta
+    ) VALUES (?, ?, ?, ?, ?, 'trainer', ?, ?, ?, ?, ?, ?)`,
     [
-      newTrainerId, name.trim(), normalizedEmail, passwordHash, avatar,
+      newTrainerId, name.trim(), finalUsername, normalizedEmail, passwordHash, avatar,
       (title && title.trim()) || 'Faculty Specialist & Network Architect',
       (department && department.trim()) || 'AI & Next-Gen Networks',
       (bio && bio.trim()) || 'Enterprise engineering faculty lead at Next Generation Network Training Centre.',
@@ -242,7 +287,8 @@ fs.mkdirSync(env.uploadDir, { recursive: true });
 fs.mkdirSync(env.backupDir, { recursive: true });
 
 const ALLOWED_EXTENSIONS = new Set([
-  '.pdf', '.zip', '.tar', '.gz', '.txt', '.md', '.c', '.cpp', '.h',
+  '.pdf', '.doc', '.docx', '.rtf', '.epub', '.ppt', '.pptx', '.xls', '.xlsx', '.html', '.htm',
+  '.zip', '.tar', '.gz', '.txt', '.md', '.c', '.cpp', '.h',
   '.py', '.js', '.rs', '.go', '.yaml', '.yml', '.json', '.ipynb',
   '.pcap', '.pcapng', '.pt', '.csv', '.png', '.jpg', '.jpeg',
 ]);
@@ -382,19 +428,23 @@ export function createApp() {
 
   app.post('/api/auth/login', async (req, res, next) => {
     try {
-      const { email, password } = req.body;
-      if (!email || !password) {
-        return res.status(400).json({ error: 'Email and password are required.' });
+      const { identifier, email, username, password } = req.body;
+      const loginKey = String(identifier || email || username || '').trim();
+      if (!loginKey || !password) {
+        return res.status(400).json({ error: 'Username/email and password are required.' });
       }
 
-      const row = await dbGet('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email.trim()]);
+      const row = await dbGet(
+        'SELECT * FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)',
+        [loginKey, loginKey]
+      );
       if (!row || !row.password_hash) {
-        return res.status(401).json({ error: 'Invalid email or password.' });
+        return res.status(401).json({ error: 'Invalid username/email or password.' });
       }
 
       const match = await bcrypt.compare(password, row.password_hash);
       if (!match) {
-        return res.status(401).json({ error: 'Invalid email or password.' });
+        return res.status(401).json({ error: 'Invalid username/email or password.' });
       }
 
       const user = sanitizeUser(row);
@@ -433,14 +483,14 @@ export function createApp() {
   // Student Signup with Password Hashing & Resource Provisioning
   app.post('/api/auth/signup-student', async (req, res, next) => {
     try {
-      const { name, email, password, track } = req.body;
+      const { name, username, email, password, track } = req.body;
       if (!name || !email || !email.includes('@') || !password || password.length < 6) {
         return res.status(400).json({
           error: 'Valid name, email, and password (min 6 characters) are required.',
         });
       }
 
-      const created = await provisionStudentAccount({ name, email, password, track });
+      const created = await provisionStudentAccount({ name, username, email, password, track });
       const token = generateAuthToken(created);
       res.status(201).json({
         success: true,
@@ -456,12 +506,12 @@ export function createApp() {
   // Trainer Signup & Profiling
   app.post('/api/auth/signup-trainer', async (req, res, next) => {
     try {
-      const { name, email, password, title, department, credentials, bio } = req.body;
+      const { name, username, email, password, title, department, credentials, bio } = req.body;
       if (!name || !email || !email.includes('@')) {
         return res.status(400).json({ error: 'Valid name and email are required.' });
       }
 
-      const created = await provisionTrainerAccount({ name, email, password, title, department, credentials, bio });
+      const created = await provisionTrainerAccount({ name, username, email, password, title, department, credentials, bio });
       const token = generateAuthToken(created);
       res.status(201).json({
         success: true,
@@ -520,15 +570,17 @@ export function createApp() {
         const avatarUrl = picture
           || `https://ui-avatars.com/api/?name=${encodeURIComponent(parsedName)}&background=0284c7&color=fff&size=200`;
         const isGmail = normalizedEmail.endsWith('@gmail.com');
+        const gUsername = await generateUniqueUsername(null, normalizedEmail, parsedName);
 
         await dbRun(
           `INSERT INTO users (
-            id, name, email, role, avatar, auth_provider, security_level, assigned_batch, enrolled_track,
+            id, name, username, email, role, avatar, auth_provider, security_level, assigned_batch, enrolled_track,
             skills, profile_meta
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             userId,
             parsedName,
+            gUsername,
             normalizedEmail,
             safeRole,
             avatarUrl,
@@ -582,10 +634,10 @@ export function createApp() {
 
   app.get('/api/courses', optionalZeroTrustToken, async (req, res, next) => {
     try {
-      const cached = await cacheGet('courses:catalog');
+      const cached = await cacheGet('courses:v2:catalog');
       let courses = cached;
       if (!courses) {
-        const rows = await dbAll('SELECT * FROM courses ORDER BY code ASC');
+        const rows = await dbAll('SELECT * FROM courses ORDER BY schedule_status ASC, code ASC');
         courses = rows.map((r) => ({
           id: r.id,
           code: r.code,
@@ -603,17 +655,56 @@ export function createApp() {
           thumbnail: r.thumbnail,
           description: r.description,
           syllabus: parseJson(r.syllabus, []),
+          scheduleStatus: r.schedule_status || 'Ongoing',
+          startDate: r.start_date || 'Active Cohort',
           progress: 0,
+          enrolled: false,
         }));
-        await cacheSet('courses:catalog', courses, 300);
+        await cacheSet('courses:v2:catalog', courses, 300);
       }
 
       if (req.user) {
-        const enrollments = await dbAll('SELECT course_id, progress FROM enrollments WHERE user_id = ?', [req.user.id]);
-        const progMap = new Map(enrollments.map((e) => [e.course_id, Number(e.progress)]));
-        courses = courses.map((c) => ({ ...c, progress: progMap.get(c.id) ?? 65 }));
+        const enrollments = await dbAll('SELECT course_id, progress, status, cohort FROM enrollments WHERE user_id = ?', [req.user.id]);
+        const enrollMap = new Map(enrollments.map((e) => [e.course_id, e]));
+        courses = courses.map((c) => {
+          const enr = enrollMap.get(c.id);
+          return {
+            ...c,
+            enrolled: Boolean(enr),
+            enrollmentStatus: enr?.status || null,
+            progress: enr ? Number(enr.progress) : 0,
+          };
+        });
       }
       res.json({ courses });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/courses/:id/enroll', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const course = await dbGet('SELECT * FROM courses WHERE id = ? OR UPPER(code) = UPPER(?)', [req.params.id, req.params.id]);
+      if (!course) return res.status(404).json({ error: 'Course not found' });
+
+      const cohort = course.schedule_status === 'Upcoming'
+        ? `${course.code} Upcoming Cohort`
+        : 'Cohort Alpha';
+
+      await dbRun(
+        `INSERT INTO enrollments (id, user_id, course_id, progress, cohort, status)
+         VALUES (?, ?, ?, 5, ?, 'Active')
+         ON CONFLICT(user_id, course_id) DO UPDATE SET status = 'Active'`,
+        [`enr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`, req.user.id, course.id, cohort]
+      );
+      await cacheDel('courses:v2:catalog');
+      res.json({
+        success: true,
+        courseId: course.id,
+        code: course.code,
+        scheduleStatus: course.schedule_status || 'Ongoing',
+        message: `Enrolled in ${course.code}: ${course.title}.`,
+      });
     } catch (err) {
       next(err);
     }
@@ -718,6 +809,7 @@ export function createApp() {
         courseId: r.course_id,
         title: r.title,
         instructor: r.instructor,
+        instructorId: r.instructor_id,
         date: r.session_date,
         time: r.session_time,
         status: r.status,
@@ -727,8 +819,338 @@ export function createApp() {
         meetingUrl: r.meeting_url,
         passcode: r.passcode,
         attendeesCount: Number(r.attendees_count || 0),
+        requireTrainerApproval: r.require_trainer_approval === undefined || r.require_trainer_approval === null ? true : toBool(r.require_trainer_approval),
+        muteAll: toBool(r.mute_all),
+        recordingActive: toBool(r.recording_active),
+        sharedInfo: parseJson(r.shared_info, []),
       }));
       res.json({ sessions });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Live Classroom State & Trainer Admission Check
+  app.get('/api/sessions/:id/state', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const sess = await dbGet('SELECT * FROM live_sessions WHERE id = ?', [req.params.id]);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const isHost = req.user.role === 'trainer' || req.user.role === 'admin';
+      const accessRow = isHost
+        ? null
+        : await dbGet('SELECT * FROM session_access WHERE session_id = ? AND user_id = ?', [sess.id, req.user.id]);
+
+      const muteAll = toBool(sess.mute_all);
+      const requireTrainerApproval = sess.require_trainer_approval === undefined || sess.require_trainer_approval === null
+        ? true
+        : toBool(sess.require_trainer_approval);
+
+      const accessStatus = isHost
+        ? 'Allowed'
+        : !requireTrainerApproval
+        ? 'Allowed'
+        : accessRow?.status || 'Not Requested';
+
+      const recordings = await dbAll(
+        'SELECT * FROM session_recordings WHERE session_id = ? ORDER BY created_at DESC LIMIT 20',
+        [sess.id]
+      );
+
+      let participants = [];
+      if (isHost) {
+        const pRows = await dbAll(
+          'SELECT * FROM session_access WHERE session_id = ? ORDER BY requested_at DESC',
+          [sess.id]
+        );
+        participants = pRows.map((p) => ({
+          userId: p.user_id,
+          name: p.user_name,
+          email: p.user_email,
+          status: p.status,
+          micMuted: muteAll ? true : toBool(p.mic_muted),
+          handRaised: toBool(p.hand_raised),
+          decidedBy: p.decided_by,
+          requestedAt: p.requested_at,
+        }));
+      }
+
+      res.json({
+        sessionId: sess.id,
+        isHost,
+        requireTrainerApproval,
+        accessStatus,
+        muteAll,
+        micMuted: isHost ? false : (muteAll || (accessRow ? toBool(accessRow.mic_muted) : true)),
+        handRaised: accessRow ? toBool(accessRow.hand_raised) : false,
+        recordingActive: toBool(sess.recording_active),
+        sharedInfo: parseJson(sess.shared_info, []),
+        recordings: recordings.map((r) => ({
+          id: r.id,
+          title: r.title,
+          instructor: r.instructor,
+          durationSeconds: Number(r.duration_seconds || 0),
+          status: r.status,
+          documentId: r.document_id,
+          createdAt: r.created_at,
+        })),
+        participants,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Student requests Trainer Permission to enter Live Class
+  app.post('/api/sessions/:id/request-join', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const sess = await dbGet('SELECT * FROM live_sessions WHERE id = ?', [req.params.id]);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      if (req.user.role === 'trainer' || req.user.role === 'admin') {
+        return res.json({ status: 'Allowed', message: 'Host access granted immediately.' });
+      }
+
+      const existing = await dbGet(
+        'SELECT * FROM session_access WHERE session_id = ? AND user_id = ?',
+        [sess.id, req.user.id]
+      );
+      if (existing) {
+        if (existing.status === 'Denied') {
+          await dbRun(
+            `UPDATE session_access SET status = 'Pending', updated_at = ? WHERE id = ?`,
+            [new Date().toISOString(), existing.id]
+          );
+          return res.json({ status: 'Pending', message: 'Re-submitted request for trainer admission.' });
+        }
+        return res.json({
+          status: existing.status,
+          message: existing.status === 'Allowed'
+            ? 'Trainer has admitted you into the live session.'
+            : 'Waiting for trainer approval to enter the live classroom.',
+        });
+      }
+
+      await dbRun(
+        `INSERT INTO session_access (id, session_id, user_id, user_name, user_email, status, mic_muted, hand_raised)
+         VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)`,
+        [`sa-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`, sess.id, req.user.id, req.user.name, req.user.email, true, false]
+      );
+
+      await dbRun(
+        `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
+         VALUES (?, ?, ?, ?, 'Just now', 'live', ?)`,
+        [
+          `notif-join-${Date.now()}`,
+          sess.instructor_id || null,
+          `Live Join Request: ${req.user.name}`,
+          `${req.user.name} (${req.user.email}) is waiting in the lobby for "${sess.title}".`,
+          true,
+        ]
+      );
+
+      res.status(201).json({
+        status: 'Pending',
+        message: 'Waiting for trainer to allow you into the live class.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Trainer / Admin admits, denies, or mutes a student participant
+  app.post('/api/sessions/:id/participants/:userId/decision', verifyZeroTrustToken, requireRole(['trainer', 'admin']), async (req, res, next) => {
+    try {
+      const { decision, micMuted, handRaised } = req.body;
+      const accessRow = await dbGet(
+        'SELECT * FROM session_access WHERE session_id = ? AND user_id = ?',
+        [req.params.id, req.params.userId]
+      );
+      if (!accessRow) return res.status(404).json({ error: 'Participant request not found.' });
+
+      const nextStatus = ['Allowed', 'Denied', 'Pending'].includes(decision) ? decision : accessRow.status;
+      const nextMuted = typeof micMuted === 'boolean' ? micMuted : toBool(accessRow.mic_muted);
+      const nextHand = typeof handRaised === 'boolean' ? handRaised : toBool(accessRow.hand_raised);
+
+      await dbRun(
+        `UPDATE session_access SET status = ?, mic_muted = ?, hand_raised = ?, decided_by = ?, updated_at = ? WHERE id = ?`,
+        [nextStatus, nextMuted, nextHand, req.user.name, new Date().toISOString(), accessRow.id]
+      );
+
+      if (decision === 'Allowed') {
+        await dbRun(
+          `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
+           VALUES (?, ?, 'Live Class Access Approved', ?, 'Just now', 'live', ?)`,
+          [`notif-allow-${Date.now()}`, req.params.userId, `${req.user.name} admitted you to the live training session.`, true]
+        );
+      }
+
+      res.json({
+        success: true,
+        userId: req.params.userId,
+        status: nextStatus,
+        micMuted: nextMuted,
+        handRaised: nextHand,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Participant toggles own hand raise or mic state (respects muteAll)
+  app.post('/api/sessions/:id/hand', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const sess = await dbGet('SELECT mute_all FROM live_sessions WHERE id = ?', [req.params.id]);
+      const accessRow = await dbGet('SELECT * FROM session_access WHERE session_id = ? AND user_id = ?', [req.params.id, req.user.id]);
+      if (!accessRow) {
+        return res.json({ success: true, handRaised: Boolean(req.body.handRaised), micMuted: Boolean(req.body.micMuted) });
+      }
+      const nextHand = typeof req.body.handRaised === 'boolean' ? req.body.handRaised : toBool(accessRow.hand_raised);
+      const nextMuted = toBool(sess?.mute_all)
+        ? true
+        : (typeof req.body.micMuted === 'boolean' ? req.body.micMuted : toBool(accessRow.mic_muted));
+
+      await dbRun(
+        `UPDATE session_access SET hand_raised = ?, mic_muted = ?, updated_at = ? WHERE id = ?`,
+        [nextHand, nextMuted, new Date().toISOString(), accessRow.id]
+      );
+      res.json({ success: true, handRaised: nextHand, micMuted: nextMuted });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Trainer / Admin Mute All / Unmute All toggle
+  app.post('/api/sessions/:id/mute-all', verifyZeroTrustToken, requireRole(['trainer', 'admin']), async (req, res, next) => {
+    try {
+      const muteAll = Boolean(req.body.muteAll);
+      await dbRun('UPDATE live_sessions SET mute_all = ? WHERE id = ?', [muteAll, req.params.id]);
+      if (muteAll) {
+        await dbRun('UPDATE session_access SET mic_muted = ?, updated_at = ? WHERE session_id = ?', [true, new Date().toISOString(), req.params.id]);
+      }
+      res.json({ success: true, muteAll, message: muteAll ? 'All participants muted by host.' : 'Participants permitted to unmute.' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Share Information / Resource Snippet in Live Classroom
+  app.post('/api/sessions/:id/shared-info', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const { message, attachmentUrl } = req.body;
+      if (!message || !String(message).trim()) {
+        return res.status(400).json({ error: 'Shared information text is required.' });
+      }
+      const sess = await dbGet('SELECT shared_info FROM live_sessions WHERE id = ?', [req.params.id]);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const currentItems = parseJson(sess.shared_info, []);
+      const newItem = {
+        id: `info-${Date.now()}`,
+        author: req.user.name,
+        role: req.user.role,
+        message: String(message).trim().slice(0, 1000),
+        attachmentUrl: attachmentUrl ? String(attachmentUrl).trim() : '',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      const updated = [newItem, ...currentItems].slice(0, 50);
+      await dbRun('UPDATE live_sessions SET shared_info = ? WHERE id = ?', [JSON.stringify(updated), req.params.id]);
+      res.status(201).json({ success: true, item: newItem, sharedInfo: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Trainer / Admin Live Session Recording Controls
+  app.post('/api/sessions/:id/recording', verifyZeroTrustToken, requireRole(['trainer', 'admin']), async (req, res, next) => {
+    try {
+      const { action = 'start', durationSeconds = 0, documentId = null } = req.body;
+      const sess = await dbGet('SELECT * FROM live_sessions WHERE id = ?', [req.params.id]);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const isStart = action === 'start';
+      await dbRun('UPDATE live_sessions SET recording_active = ? WHERE id = ?', [isStart, sess.id]);
+
+      if (isStart) {
+        const recId = `REC-${Date.now()}`;
+        await dbRun(
+          `INSERT INTO session_recordings (id, session_id, title, instructor, started_by, status)
+           VALUES (?, ?, ?, ?, ?, 'Recording')`,
+          [recId, sess.id, `${sess.title} (Live Recording)`, sess.instructor, req.user.name]
+        );
+        return res.status(201).json({ success: true, recordingActive: true, recordingId: recId, message: 'Live recording started.' });
+      }
+
+      const activeRec = await dbGet(
+        `SELECT * FROM session_recordings WHERE session_id = ? AND status = 'Recording' ORDER BY created_at DESC LIMIT 1`,
+        [sess.id]
+      );
+      if (activeRec) {
+        await dbRun(
+          `UPDATE session_recordings SET status = 'Saved', duration_seconds = ?, document_id = ? WHERE id = ?`,
+          [Number(durationSeconds || 0), documentId || null, activeRec.id]
+        );
+      } else {
+        await dbRun(
+          `INSERT INTO session_recordings (id, session_id, title, instructor, started_by, duration_seconds, status, document_id)
+           VALUES (?, ?, ?, ?, ?, ?, 'Saved', ?)`,
+          [`REC-${Date.now()}`, sess.id, `${sess.title} (Saved Capture)`, sess.instructor, req.user.name, Number(durationSeconds || 0), documentId || null]
+        );
+      }
+      res.json({ success: true, recordingActive: false, message: 'Recording stopped and archived.' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Share Meeting Link with Students & Concerns via WhatsApp and SMS
+  app.post('/api/sessions/share', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const { sessionId, meetingUrl, title, passcode, whatsappPhones = '', smsPhones = '', customMessage = '' } = req.body;
+      let targetSess = null;
+      if (sessionId) {
+        targetSess = await dbGet('SELECT * FROM live_sessions WHERE id = ?', [sessionId]);
+      }
+
+      const finalTitle = title || targetSess?.title || 'NGNTC Live Training Session';
+      const finalUrl = meetingUrl || targetSess?.meeting_url || `${env.publicUrl}/`;
+      const finalPasscode = passcode || targetSess?.passcode || 'NGNTC-2026';
+      const shareText = customMessage.trim()
+        || `NGNTC Live Class Invitation: "${finalTitle}"\nJoin URL: ${finalUrl}\nPasscode: ${finalPasscode}\nApp Portal: ${env.publicUrl}`;
+
+      const parsePhones = (val) => String(val || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const waTargets = parsePhones(whatsappPhones);
+      const smsTargets = parsePhones(smsPhones);
+
+      const waResults = await Promise.all(
+        (waTargets.length ? waTargets : [env.concernWhatsappNumber]).map((phone) =>
+          dispatchWhatsappNotification({ phone, recipientName: 'Student / Concern Recipient', text: shareText })
+        )
+      );
+
+      const smsResults = await Promise.all(
+        (smsTargets.length ? smsTargets : [env.concernWhatsappNumber]).map((phone) =>
+          dispatchSmsNotification({ phone, recipientName: 'Student / Concern Recipient', text: shareText })
+        )
+      );
+
+      await dbRun(
+        `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
+         VALUES (?, NULL, ?, ?, 'Just now', 'live', ?)`,
+        [`notif-share-${Date.now()}`, `Meeting Shared: ${finalTitle}`, `${req.user.name} shared joining link (${finalUrl}) via WhatsApp & SMS.`, true]
+      );
+
+      res.json({
+        success: true,
+        shareText,
+        whatsapp: waResults,
+        sms: smsResults,
+        message: 'Meeting link prepared and logged for WhatsApp & SMS distribution.',
+      });
     } catch (err) {
       next(err);
     }
@@ -1144,12 +1566,77 @@ export function createApp() {
         if (!resolvedFile.startsWith(resolvedUploadRoot)) {
           return res.status(403).json({ error: 'Invalid file storage path.' });
         }
+        if (req.query.inline === '1') {
+          const ext = path.extname(doc.original_name || doc.file_path).toLowerCase();
+          if (ext === '.pdf') res.setHeader('Content-Type', 'application/pdf');
+          res.setHeader('Content-Disposition', `inline; filename="${doc.original_name || doc.id}"`);
+          return res.sendFile(resolvedFile);
+        }
         return res.download(resolvedFile, doc.original_name || `${doc.id}.dat`);
       }
 
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${doc.id}.txt"`);
+      res.setHeader('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="${doc.id}.txt"`);
       res.send(`NGNTC Verified Document\nTitle: ${doc.title}\nCourse: ${doc.course}\nWatermark: ${decoded.watermarkToken}\n`);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Multi-Format Material Reader Payload (Book, Word, Flashcards, Slides, Raw Code, PDF Preview)
+  app.get('/api/documents/:id/content', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const userRow = await dbGet('SELECT access_options FROM users WHERE id = ?', [req.user.id]);
+      const access = parseJson(userRow?.access_options, { downloadVault: true });
+      if (req.user.role === 'student' && !access.downloadVault) {
+        return res.status(403).json({ error: 'Document Vault reading is currently restricted by Administrator.' });
+      }
+
+      const doc = await dbGet('SELECT * FROM documents WHERE id = ?', [req.params.id]);
+      if (!doc) return res.status(404).json({ error: 'Document not found.' });
+
+      const resolvedUploadRoot = path.resolve(env.uploadDir);
+      let rawText = '';
+      let isPdf = false;
+      const fileName = doc.original_name || doc.title || '';
+      const ext = path.extname(fileName).toLowerCase();
+      if (ext === '.pdf' || String(doc.type || '').toUpperCase().includes('PDF')) {
+        isPdf = true;
+      }
+
+      if (doc.file_path && fs.existsSync(doc.file_path)) {
+        const resolvedFile = path.resolve(doc.file_path);
+        if (!resolvedFile.startsWith(resolvedUploadRoot)) {
+          return res.status(403).json({ error: 'Invalid file storage path.' });
+        }
+        const buf = fs.readFileSync(resolvedFile);
+        rawText = readMaterialText(buf, doc.original_name || doc.file_path);
+      }
+
+      const formatted = buildMultiFormatMaterial({
+        title: doc.title,
+        course: doc.course,
+        category: doc.category,
+        fileType: doc.type,
+        rawText,
+      });
+
+      const signedToken = generateSignedContentToken(req.user.id, req.ip, doc.id, 15);
+      res.json({
+        document: {
+          id: doc.id,
+          title: doc.title,
+          type: doc.type,
+          size: doc.size,
+          category: doc.category,
+          course: doc.course,
+          originalName: doc.original_name || `${doc.id}.txt`,
+          updatedAt: doc.updated_at,
+        },
+        isPdf,
+        inlinePreviewUrl: `/api/documents/${doc.id}/download?token=${encodeURIComponent(signedToken)}&inline=1`,
+        ...formatted,
+      });
     } catch (err) {
       next(err);
     }
@@ -1375,7 +1862,7 @@ export function createApp() {
   // Master Admin: Create Student or Trainer Account
   app.post('/api/admin/users', verifyZeroTrustToken, requireRole(['admin']), async (req, res, next) => {
     try {
-      const { role, name, email, password, track, batch, paymentStatus, title, department, credentials, bio, assignedCourses } = req.body;
+      const { role, name, username, email, password, track, batch, paymentStatus, title, department, credentials, bio, assignedCourses } = req.body;
       if (role !== 'student' && role !== 'trainer') {
         return res.status(400).json({ error: 'Role must be "student" or "trainer".' });
       }
@@ -1387,8 +1874,8 @@ export function createApp() {
       }
 
       const created = role === 'trainer'
-        ? await provisionTrainerAccount({ name, email, password, title, department, credentials, bio, assignedCourses })
-        : await provisionStudentAccount({ name, email, password, track, batch, paymentStatus });
+        ? await provisionTrainerAccount({ name, username, email, password, title, department, credentials, bio, assignedCourses })
+        : await provisionStudentAccount({ name, username, email, password, track, batch, paymentStatus });
 
       res.status(201).json({
         success: true,
@@ -1413,6 +1900,7 @@ export function createApp() {
       }
 
       await dbRun('DELETE FROM notifications WHERE user_id = ?', [target.id]);
+      await dbRun('DELETE FROM session_access WHERE user_id = ?', [target.id]);
       await dbRun('DELETE FROM payments WHERE student_id = ?', [target.id]);
       await dbRun('DELETE FROM enrollments WHERE user_id = ?', [target.id]);
       await dbRun('DELETE FROM video_notes WHERE user_id = ?', [target.id]);
@@ -1684,6 +2172,186 @@ export function createApp() {
   });
 
   // ===========================================================================
+  // ULTRA AI COURSE ASSISTANT CHAT & EMAIL / TELEGRAM / WHATSAPP ESCALATION
+  // ===========================================================================
+
+  app.post('/api/support/chat', optionalZeroTrustToken, async (req, res, next) => {
+    try {
+      const { question, userName, userEmail, forceEscalate = false } = req.body;
+      if (!question || !String(question).trim()) {
+        return res.status(400).json({ error: 'Please enter your question.' });
+      }
+
+      const cleanQ = String(question).trim().slice(0, 1200);
+      const actorName = req.user?.name || (userName && String(userName).trim()) || 'Prospective Learner';
+      const actorEmail = req.user?.email || (userEmail && String(userEmail).trim()) || '';
+
+      const [courses, sessions, exams, documents] = await Promise.all([
+        dbAll('SELECT * FROM courses'),
+        dbAll('SELECT * FROM live_sessions ORDER BY created_at DESC LIMIT 10'),
+        dbAll('SELECT id, title, course, duration_minutes, passing_score FROM exams'),
+        dbAll('SELECT id, title, course, type FROM documents'),
+      ]);
+
+      const resolution = resolveSystemCourseQuery({
+        question: cleanQ,
+        courses,
+        sessions,
+        exams,
+        documents,
+      });
+
+      const shouldEscalate = Boolean(forceEscalate) || !resolution.answered;
+      const queryId = `QRY-${Date.now().toString().slice(-6)}`;
+      let escalationResult = null;
+
+      if (shouldEscalate) {
+        escalationResult = await escalateQueryMultiChannel({
+          queryId,
+          question: cleanQ,
+          studentName: actorName,
+          studentEmail: actorEmail,
+          ...resolution.suggestedConcern,
+        });
+
+        await dbRun(
+          `INSERT INTO notifications (id, user_id, title, body, time_label, type, unread)
+           VALUES (?, NULL, ?, ?, 'Just now', 'security', ?)`,
+          [
+            `notif-esc-${Date.now()}`,
+            `Escalated Course Query #${queryId}`,
+            `From ${actorName}: "${cleanQ.slice(0, 120)}" — Dispatched via Email, Telegram & WhatsApp.`,
+            true,
+          ]
+        );
+      }
+
+      await dbRun(
+        `INSERT INTO support_queries (
+          id, user_id, user_name, user_email, question, system_reply, confidence, escalated,
+          concern_person, concern_role, concern_email, concern_telegram, concern_whatsapp,
+          channels_dispatched, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          queryId,
+          req.user?.id || null,
+          actorName,
+          actorEmail || null,
+          cleanQ,
+          resolution.reply,
+          resolution.confidence,
+          shouldEscalate,
+          escalationResult?.concernPerson || resolution.suggestedConcern.concernPerson,
+          escalationResult?.concernRole || resolution.suggestedConcern.concernRole,
+          escalationResult?.concernEmail || resolution.suggestedConcern.concernEmail,
+          escalationResult?.concernTelegram || resolution.suggestedConcern.concernTelegram,
+          escalationResult?.concernWhatsapp || resolution.suggestedConcern.concernWhatsapp,
+          JSON.stringify(escalationResult?.channels || {}),
+          shouldEscalate ? 'Escalated' : 'Answered',
+        ]
+      );
+
+      res.json({
+        queryId,
+        answered: !shouldEscalate,
+        escalated: shouldEscalate,
+        confidence: resolution.confidence,
+        matchedCourse: resolution.matchedCourse,
+        reply: resolution.reply,
+        escalation: escalationResult,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/support/escalate', optionalZeroTrustToken, async (req, res, next) => {
+    try {
+      const { question, userName, userEmail, queryId } = req.body;
+      if (!question || !String(question).trim()) {
+        return res.status(400).json({ error: 'Question text is required to escalate.' });
+      }
+      const id = queryId || `QRY-${Date.now().toString().slice(-6)}`;
+      const actorName = req.user?.name || (userName && String(userName).trim()) || 'NGNTC Learner';
+      const actorEmail = req.user?.email || (userEmail && String(userEmail).trim()) || '';
+
+      const escalation = await escalateQueryMultiChannel({
+        queryId: id,
+        question: String(question).trim(),
+        studentName: actorName,
+        studentEmail: actorEmail,
+      });
+
+      const existing = queryId ? await dbGet('SELECT id FROM support_queries WHERE id = ?', [queryId]) : null;
+      if (existing) {
+        await dbRun(
+          `UPDATE support_queries SET escalated = ?, channels_dispatched = ?, status = 'Escalated' WHERE id = ?`,
+          [true, JSON.stringify(escalation.channels), queryId]
+        );
+      } else {
+        await dbRun(
+          `INSERT INTO support_queries (
+            id, user_id, user_name, user_email, question, system_reply, confidence, escalated,
+            concern_person, concern_role, concern_email, concern_telegram, concern_whatsapp,
+            channels_dispatched, status
+          ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'Escalated')`,
+          [
+            id, req.user?.id || null, actorName, actorEmail || null, String(question).trim(),
+            'Manually escalated to concern person via Email, Telegram, and WhatsApp.', true,
+            escalation.concernPerson, escalation.concernRole, escalation.concernEmail,
+            escalation.concernTelegram, escalation.concernWhatsapp, JSON.stringify(escalation.channels),
+          ]
+        );
+      }
+
+      res.json({ success: true, queryId: id, escalated: true, escalation });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/support/queries', verifyZeroTrustToken, async (req, res, next) => {
+    try {
+      const isStaff = req.user.role === 'admin' || req.user.role === 'trainer';
+      const rows = isStaff
+        ? await dbAll('SELECT * FROM support_queries ORDER BY created_at DESC LIMIT 100')
+        : await dbAll('SELECT * FROM support_queries WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', [req.user.id]);
+
+      res.json({
+        queries: rows.map((q) => ({
+          id: q.id,
+          userId: q.user_id,
+          userName: q.user_name,
+          userEmail: q.user_email,
+          question: q.question,
+          systemReply: q.system_reply,
+          confidence: Number(q.confidence || 0),
+          escalated: toBool(q.escalated),
+          concernPerson: q.concern_person,
+          concernRole: q.concern_role,
+          concernEmail: q.concern_email,
+          concernTelegram: q.concern_telegram,
+          concernWhatsapp: q.concern_whatsapp,
+          channelsDispatched: parseJson(q.channels_dispatched, {}),
+          status: q.status,
+          createdAt: q.created_at,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.patch('/api/support/queries/:id/resolve', verifyZeroTrustToken, requireRole(['admin', 'trainer']), async (req, res, next) => {
+    try {
+      await dbRun(`UPDATE support_queries SET status = 'Resolved' WHERE id = ?`, [req.params.id]);
+      res.json({ success: true, id: req.params.id, status: 'Resolved' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ===========================================================================
   // SERVE BUILT FRONTEND SPA IN SINGLE-SERVER / LIVE PRODUCTION MODE
   // ===========================================================================
 
@@ -1727,6 +2395,7 @@ export function createApp() {
 export async function startServer(options = {}) {
   const dbMode = await initDatabase(options);
   await seedIfEmpty();
+  await ensureUpgradeCatalogData();
   const cacheMode = await initCache();
   const app = createApp();
   startScheduler();

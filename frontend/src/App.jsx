@@ -15,6 +15,8 @@ import AssignedResources from './pages/AssignedResources';
 import AdminDashboard from './pages/AdminDashboard';
 import JoinLinkModal from './components/JoinLinkModal';
 import AuthModal from './components/AuthModal';
+import LandingAuthGate from './components/LandingAuthGate';
+import SupportChatWidget from './components/SupportChatWidget';
 import { COURSES, CURRENT_STUDENT } from './data/mockData';
 import { apiRequest, getStoredToken, setStoredToken } from './lib/api';
 
@@ -23,8 +25,10 @@ const LIGHT_THEMES = new Set(['white', 'royal', 'emerald', 'light']);
 
 export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('ngntc_theme_v2') || 'white');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getStoredToken()));
   const [currentRole, setCurrentRole] = useState('student');
-  const [currentUser, setCurrentUser] = useState(CURRENT_STUDENT);
+  const [currentUser, setCurrentUser] = useState(null);
   const [studentAccessOptions, setStudentAccessOptions] = useState({
     gpuSandbox: true,
     p4SwitchLab: true,
@@ -70,36 +74,35 @@ export default function App() {
           if (res.user) {
             setCurrentUser(res.user);
             setCurrentRole(res.user.role);
+            setIsAuthenticated(true);
             if (res.user.accessOptions) {
               setStudentAccessOptions(res.user.accessOptions);
+            }
+            if (res.user.role === 'admin') {
+              setActiveTab('admin-dashboard');
+            } else if (res.user.role === 'trainer') {
+              setActiveTab('trainer-studio');
             }
           }
         })
         .catch(() => {
           setStoredToken('');
-        });
-    } else if (DEMO_SWITCH_ENABLED) {
-      apiRequest('/auth/demo-login', {
-        method: 'POST',
-        body: JSON.stringify({ role: 'student' }),
-      })
-        .then((res) => {
-          if (res.token && res.user) {
-            setStoredToken(res.token);
-            setCurrentUser(res.user);
-            setCurrentRole(res.user.role);
-            if (res.user.accessOptions) {
-              setStudentAccessOptions(res.user.accessOptions);
-            }
-          }
+          setIsAuthenticated(false);
+          setCurrentUser(null);
         })
-        .catch(() => {});
+        .finally(() => {
+          setAuthChecking(false);
+        });
+    } else {
+      setAuthChecking(false);
     }
   }, []);
 
   const handleAuthSuccess = (userData, role) => {
     setCurrentUser(userData);
     setCurrentRole(role);
+    setIsAuthenticated(true);
+    setAuthChecking(false);
     if (userData?.accessOptions) {
       setStudentAccessOptions(userData.accessOptions);
     }
@@ -123,20 +126,46 @@ export default function App() {
         handleAuthSuccess(res.user, res.user.role);
       }
     } catch {
-      setIsAuthModalOpen(true);
+      openAuthModal('signin');
     }
   };
 
   const handleSignOut = () => {
     setStoredToken('');
-    setCurrentUser({ id: 'GUEST', name: 'Guest User', email: '', role: 'student', avatar: CURRENT_STUDENT.avatar });
+    setIsAuthenticated(false);
+    setCurrentUser(null);
     setCurrentRole('student');
-    openAuthModal('signin');
+    setActiveTab('dashboard');
   };
 
   const handleJoinSuccess = () => {
     setActiveTab('assigned-resources');
   };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen ngntc-app-shell flex items-center justify-center p-6">
+        <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 text-center space-y-2 shadow-lg">
+          <img src="/ngntc-symbol.svg" alt="NGNTC" className="w-12 h-12 mx-auto" />
+          <p className="text-xs font-mono text-slate-400">Verifying NGNTC ULTRA AI Session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated || !currentUser) {
+    return (
+      <>
+        <LandingAuthGate
+          onAuthSuccess={handleAuthSuccess}
+          theme={theme}
+          setTheme={setTheme}
+          initialMode={codeParamHasValue(initialInviteCode) ? 'signup-student' : 'signin'}
+        />
+        <SupportChatWidget currentUser={null} />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen ngntc-app-shell flex flex-col font-sans transition-colors duration-300">
@@ -320,6 +349,12 @@ export default function App() {
         onAuthSuccess={handleAuthSuccess}
         initialMode={authModalMode}
       />
+
+      <SupportChatWidget currentUser={currentUser} />
     </div>
   );
+}
+
+function codeParamHasValue(val) {
+  return Boolean(val && String(val).trim());
 }

@@ -10,7 +10,10 @@ import {
   Lock,
   HardDrive,
   AlertCircle,
+  BookOpen,
+  Zap,
 } from 'lucide-react';
+import MaterialReaderModal from '../components/MaterialReaderModal';
 import { DOCUMENTS_VAULT } from '../data/mockData';
 import { apiRequest, apiUpload, getApiBase, getStoredToken } from '../lib/api';
 
@@ -20,6 +23,11 @@ export default function DocumentsVault() {
   const [uploading, setUploading] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [uploadMeta, setUploadMeta] = useState({
+    course: 'AI-301',
+    category: 'Course Book / Textbook',
+  });
+  const [readerState, setReaderState] = useState({ isOpen: false, doc: null, format: 'book' });
   const fileInputRef = useRef(null);
 
   const loadDocuments = async () => {
@@ -57,8 +65,8 @@ export default function DocumentsVault() {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('title', file.name);
-      formData.append('course', 'NET-401');
-      formData.append('category', 'Student Lab Submission');
+      formData.append('course', uploadMeta.course);
+      formData.append('category', uploadMeta.category);
 
       const res = await apiUpload('/documents/upload', formData);
       if (res.document) {
@@ -135,11 +143,37 @@ export default function DocumentsVault() {
           <div className="border-2 border-dashed border-slate-700 hover:border-cyan-500/60 rounded-2xl p-6 sm:p-8 text-center bg-slate-950/50 transition-colors">
             <UploadCloud className="w-10 h-10 text-cyan-400 mx-auto mb-2" />
             <h3 className="text-sm font-semibold text-slate-200">
-              Select lab reports, PCAP traces, code files, or PDFs
+              Upload course books, Word (.docx), PDFs, slides, lab files &amp; notes
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Supports PDF, ZIP, TAR, TXT, MD, C, PY, RS, GO, YAML, JSON, IPYNB, PCAP (Max 50MB).
+              Supports PDF, DOC/DOCX, PPT/PPTX, TXT, MD, HTML, EPUB, PY, C, RS, GO, YAML, JSON, PCAP (Max 50MB).
             </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-md mx-auto mt-4 text-xs text-left">
+              <select
+                value={uploadMeta.course}
+                onChange={(e) => setUploadMeta({ ...uploadMeta, course: e.target.value })}
+                className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-200"
+              >
+                <option value="AI-301">AI-301 (Enterprise AI)</option>
+                <option value="AI-402">AI-402 (ULTRA AI Multi-Agent)</option>
+                <option value="NET-401">NET-401 (5G/6G SDN)</option>
+                <option value="NET-502">NET-502 (Quantum 6G)</option>
+                <option value="SYS-501">SYS-501 (Cloud &amp; K8s)</option>
+                <option value="SEC-601">SEC-601 (Zero-Trust)</option>
+              </select>
+              <select
+                value={uploadMeta.category}
+                onChange={(e) => setUploadMeta({ ...uploadMeta, category: e.target.value })}
+                className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-200"
+              >
+                <option value="Course Book / Textbook">Course Book / Textbook</option>
+                <option value="Word Study Guide">Word Study Guide</option>
+                <option value="Flashcard Study Deck">Flashcard Study Deck</option>
+                <option value="Lecture Slides">Lecture Slides</option>
+                <option value="Student Lab Submission">Student Lab Submission</option>
+              </select>
+            </div>
 
             <input
               ref={fileInputRef}
@@ -234,17 +268,50 @@ export default function DocumentsVault() {
                 </div>
               </div>
 
-              <button
-                onClick={() => handleSecureDownload(doc)}
-                className="self-start sm:self-center px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-cyan-400" />
-                <span>Secure Download</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                <button
+                  type="button"
+                  onClick={() => setReaderState({ isOpen: true, doc, format: 'book' })}
+                  className="px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Book</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReaderState({ isOpen: true, doc, format: 'word' })}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Word</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReaderState({ isOpen: true, doc, format: 'flash' })}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Flash</span>
+                </button>
+                <button
+                  onClick={() => handleSecureDownload(doc)}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Download</span>
+                </button>
+              </div>
             </div>
           ))}
         </div>
       </div>
+
+      <MaterialReaderModal
+        isOpen={readerState.isOpen}
+        onClose={() => setReaderState({ ...readerState, isOpen: false })}
+        documentItem={readerState.doc}
+        initialFormat={readerState.format}
+      />
     </div>
   );
 }

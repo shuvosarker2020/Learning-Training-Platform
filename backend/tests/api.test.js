@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 
 // Use isolated temp DB and test settings before importing server
 const testTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ngntc-test-'));
@@ -416,4 +417,209 @@ test('8. Admin Add & Remove Student and Trainer Accounts (with RBAC & Admin Prot
     body: JSON.stringify({ email: 'admin.added.trainer@ngntc.edu', password: 'TrainerPass123!' }),
   });
   assert.equal(deletedLogin.status, 401);
+});
+
+test('9. Username Signup & Login + Ongoing & Upcoming Courses', async () => {
+  const signupRes = await req('/api/auth/signup-student', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Rafi Ahmed',
+      username: 'rafi.ahmed99',
+      email: 'rafi.ahmed99@gmail.com',
+      password: 'RafiPassword123!',
+    }),
+  });
+  assert.equal(signupRes.status, 201);
+  assert.equal(signupRes.json.user.username, 'rafi.ahmed99');
+
+  // Sign in using username + password instead of email
+  const usernameLogin = await req('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier: 'rafi.ahmed99', password: 'RafiPassword123!' }),
+  });
+  assert.equal(usernameLogin.status, 200);
+  assert.equal(usernameLogin.json.user.email, 'rafi.ahmed99@gmail.com');
+  const rafiToken = usernameLogin.json.token;
+
+  const coursesRes = await req('/api/courses', {
+    headers: { Authorization: `Bearer ${rafiToken}` },
+  });
+  assert.equal(coursesRes.status, 200);
+  assert.ok(coursesRes.json.courses.some((c) => c.scheduleStatus === 'Upcoming' && c.code === 'AI-402'));
+  assert.ok(coursesRes.json.courses.some((c) => c.scheduleStatus !== 'Upcoming' && c.code === 'AI-301'));
+
+  const enrollUpcoming = await req('/api/courses/ngn-ai-402/enroll', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${rafiToken}` },
+  });
+  assert.equal(enrollUpcoming.status, 200);
+  assert.equal(enrollUpcoming.json.code, 'AI-402');
+});
+
+test('10. ULTRA AI Live Course Chat & Multi-Channel Escalation (Email, Telegram, WhatsApp)', async () => {
+  const answeredChat = await req('/api/support/chat', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${studentToken}` },
+    body: JSON.stringify({ question: 'Tell me the syllabus and fee for AI-301' }),
+  });
+  assert.equal(answeredChat.status, 200);
+  assert.equal(answeredChat.json.answered, true);
+  assert.equal(answeredChat.json.escalated, false);
+  assert.match(answeredChat.json.reply, /AI-301/);
+
+  const escalatedChat = await req('/api/support/chat', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${studentToken}` },
+    body: JSON.stringify({ question: 'Can I get a custom corporate team invoice discount for 50 staff?' }),
+  });
+  assert.equal(escalatedChat.status, 200);
+  assert.equal(escalatedChat.json.answered, false);
+  assert.equal(escalatedChat.json.escalated, true);
+  assert.ok(escalatedChat.json.escalation.channels.email);
+  assert.ok(escalatedChat.json.escalation.channels.telegram.shareUrl.includes('https://t.me/'));
+  assert.ok(escalatedChat.json.escalation.channels.whatsapp.shareUrl.includes('https://wa.me/'));
+});
+
+test('11. Live Class Trainer Allow, Mute All, Recording, Info Share & WhatsApp/SMS Share', async () => {
+  // Initial student lobby state -> Not Requested
+  const initialState = await req('/api/sessions/sess-101/state', {
+    headers: { Authorization: `Bearer ${studentToken}` },
+  });
+  assert.equal(initialState.status, 200);
+  assert.equal(initialState.json.accessStatus, 'Not Requested');
+
+  // Student requests permission
+  const joinReq = await req('/api/sessions/sess-101/request-join', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${studentToken}` },
+  });
+  assert.equal(joinReq.status, 201);
+  assert.equal(joinReq.json.status, 'Pending');
+
+  // Trainer allows student
+  const allowRes = await req(`/api/sessions/sess-101/participants/${studentId}/decision`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: JSON.stringify({ decision: 'Allowed' }),
+  });
+  assert.equal(allowRes.status, 200);
+  assert.equal(allowRes.json.status, 'Allowed');
+
+  // Trainer enables Mute All
+  const muteAllRes = await req('/api/sessions/sess-101/mute-all', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: JSON.stringify({ muteAll: true }),
+  });
+  assert.equal(muteAllRes.status, 200);
+  assert.equal(muteAllRes.json.muteAll, true);
+
+  const admittedState = await req('/api/sessions/sess-101/state', {
+    headers: { Authorization: `Bearer ${studentToken}` },
+  });
+  assert.equal(admittedState.json.accessStatus, 'Allowed');
+  assert.equal(admittedState.json.muteAll, true);
+  assert.equal(admittedState.json.micMuted, true);
+
+  // Trainer starts & stops recording
+  const startRec = await req('/api/sessions/sess-101/recording', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: JSON.stringify({ action: 'start' }),
+  });
+  assert.equal(startRec.status, 201);
+  assert.equal(startRec.json.recordingActive, true);
+
+  const stopRec = await req('/api/sessions/sess-101/recording', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: JSON.stringify({ action: 'stop', durationSeconds: 95 }),
+  });
+  assert.equal(stopRec.status, 200);
+  assert.equal(stopRec.json.recordingActive, false);
+
+  // Share meeting info + WhatsApp/SMS links
+  const sharedInfoRes = await req('/api/sessions/sess-101/shared-info', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: JSON.stringify({ message: 'Download Week 1 Telemetry Slides', attachmentUrl: 'https://ngntc.edu/slides' }),
+  });
+  assert.equal(sharedInfoRes.status, 201);
+
+  const shareWaSms = await req('/api/sessions/share', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: JSON.stringify({
+      sessionId: 'sess-101',
+      whatsappPhones: '+8801711111111',
+      smsPhones: '+8801822222222',
+    }),
+  });
+  assert.equal(shareWaSms.status, 200);
+  assert.ok(shareWaSms.json.whatsapp[0].shareUrl.includes('https://wa.me/8801711111111'));
+  assert.ok(shareWaSms.json.sms[0].shareUrl.startsWith('sms:+8801822222222'));
+});
+
+test('12. Material Upload (.docx) & Multi-Format Reader (Book, Word, Flash, Slides)', async () => {
+  // Build a minimal valid DOCX ZIP containing word/document.xml using Node built-in zlib
+  const docXml = Buffer.from(
+    '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Chapter 1: Optical Core Routing</w:t></w:r></w:p><w:p><w:r><w:t>DWDM Channels: Sub-millisecond restoration across 800G links.</w:t></w:r></w:p></w:body></w:document>',
+    'utf8'
+  );
+  const compressed = zlib.deflateRawSync(docXml);
+  const fileNameBuf = Buffer.from('word/document.xml', 'utf8');
+
+  const localHeader = Buffer.alloc(30 + fileNameBuf.length);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(8, 8);
+  localHeader.writeUInt32LE(compressed.length, 18);
+  localHeader.writeUInt32LE(docXml.length, 22);
+  localHeader.writeUInt16LE(fileNameBuf.length, 26);
+  fileNameBuf.copy(localHeader, 30);
+
+  const cdHeader = Buffer.alloc(46 + fileNameBuf.length);
+  cdHeader.writeUInt32LE(0x02014b50, 0);
+  cdHeader.writeUInt16LE(20, 4);
+  cdHeader.writeUInt16LE(20, 6);
+  cdHeader.writeUInt16LE(8, 10);
+  cdHeader.writeUInt32LE(compressed.length, 20);
+  cdHeader.writeUInt32LE(docXml.length, 24);
+  cdHeader.writeUInt16LE(fileNameBuf.length, 28);
+  cdHeader.writeUInt32LE(0, 42);
+  fileNameBuf.copy(cdHeader, 46);
+
+  const cdOffset = localHeader.length + compressed.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cdHeader.length, 12);
+  eocd.writeUInt32LE(cdOffset, 16);
+
+  const docxBuffer = Buffer.concat([localHeader, compressed, cdHeader, eocd]);
+
+  const form = new FormData();
+  form.append('file', new Blob([docxBuffer], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), 'optical-book.docx');
+  form.append('title', 'Optical Core Engineering Guide');
+  form.append('course', 'NET-401');
+  form.append('category', 'Course Book / Textbook');
+
+  const uploadRes = await req('/api/documents/upload', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${trainerToken}` },
+    body: form,
+  });
+  assert.equal(uploadRes.status, 201);
+  const docxId = uploadRes.json.document.id;
+
+  const readerRes = await req(`/api/documents/${docxId}/content`, {
+    headers: { Authorization: `Bearer ${studentToken}` },
+  });
+  assert.equal(readerRes.status, 200);
+  assert.match(readerRes.json.rawText, /Optical Core Routing/);
+  assert.ok(readerRes.json.pages.length >= 1);
+  assert.ok(readerRes.json.paragraphs.length >= 2);
+  assert.ok(readerRes.json.flashcards.length >= 2);
+  assert.ok(readerRes.json.slides.length >= 1);
 });

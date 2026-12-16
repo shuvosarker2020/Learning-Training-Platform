@@ -70,6 +70,17 @@ export const env = {
   smtpPass: process.env.SMTP_PASS || '',
   smtpFrom: process.env.SMTP_FROM || 'Next Generation Network Training Centre <no-reply@ngntc.edu>',
 
+  // Multi-Channel Support Escalation & Live Sharing (Email, Telegram, WhatsApp, SMS)
+  concernPersonName: process.env.CONCERN_PERSON_NAME || 'NGNTC Academic Coordinator',
+  concernEmail: process.env.CONCERN_EMAIL || 'admin@ngntc.edu',
+  concernTelegramHandle: process.env.CONCERN_TELEGRAM_HANDLE || 'ngntc_support',
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  telegramChatId: process.env.TELEGRAM_CHAT_ID || '',
+  concernWhatsappNumber: process.env.CONCERN_WHATSAPP_NUMBER || '+8801700000000',
+  whatsappApiUrl: process.env.WHATSAPP_API_URL || '',
+  whatsappAccessToken: process.env.WHATSAPP_ACCESS_TOKEN || '',
+  smsWebhookUrl: process.env.SMS_WEBHOOK_URL || '',
+
   // Storage & Serving
   backendRoot: BACKEND_ROOT,
   workspaceRoot: WORKSPACE_ROOT,

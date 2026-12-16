@@ -19,6 +19,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  username TEXT,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT,
   role TEXT NOT NULL DEFAULT 'student',
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username)) WHERE username IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS courses (
   id TEXT PRIMARY KEY,
@@ -62,6 +64,8 @@ CREATE TABLE IF NOT EXISTS courses (
   thumbnail TEXT,
   description TEXT,
   syllabus TEXT NOT NULL DEFAULT '[]',
+  schedule_status TEXT NOT NULL DEFAULT 'Ongoing',
+  start_date TEXT NOT NULL DEFAULT 'Active Cohort',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -102,6 +106,37 @@ CREATE TABLE IF NOT EXISTS live_sessions (
   meeting_url TEXT NOT NULL,
   passcode TEXT,
   attendees_count INTEGER DEFAULT 0,
+  require_trainer_approval INTEGER DEFAULT 1,
+  mute_all INTEGER DEFAULT 0,
+  recording_active INTEGER DEFAULT 0,
+  shared_info TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS session_access (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_name TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Pending',
+  mic_muted INTEGER DEFAULT 1,
+  hand_raised INTEGER DEFAULT 0,
+  decided_by TEXT,
+  requested_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(session_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS session_recordings (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  instructor TEXT NOT NULL,
+  started_by TEXT,
+  duration_seconds INTEGER DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Recording',
+  document_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -222,6 +257,25 @@ CREATE TABLE IF NOT EXISTS email_logs (
   provider TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS support_queries (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  user_name TEXT NOT NULL,
+  user_email TEXT,
+  question TEXT NOT NULL,
+  system_reply TEXT NOT NULL,
+  confidence INTEGER DEFAULT 100,
+  escalated INTEGER DEFAULT 0,
+  concern_person TEXT,
+  concern_role TEXT,
+  concern_email TEXT,
+  concern_telegram TEXT,
+  concern_whatsapp TEXT,
+  channels_dispatched TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'Answered',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 function toPgPlaceholders(sql) {
@@ -311,6 +365,7 @@ async function initPostgres() {
     }
   }
   mode = 'postgres';
+  await runSchemaMigrations();
 }
 
 function initSqlite(customPath) {
@@ -324,9 +379,51 @@ function initSqlite(customPath) {
   mode = 'sqlite';
 }
 
+/**
+ * Safely adds new columns and tables on existing PostgreSQL or SQLite deployments without data loss.
+ */
+async function runSchemaMigrations() {
+  if (mode === 'postgres') {
+    const pgAlters = [
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username)) WHERE username IS NOT NULL`,
+      `ALTER TABLE courses ADD COLUMN IF NOT EXISTS schedule_status TEXT NOT NULL DEFAULT 'Ongoing'`,
+      `ALTER TABLE courses ADD COLUMN IF NOT EXISTS start_date TEXT NOT NULL DEFAULT 'Active Cohort'`,
+      `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS require_trainer_approval BOOLEAN DEFAULT TRUE`,
+      `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS mute_all BOOLEAN DEFAULT FALSE`,
+      `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS recording_active BOOLEAN DEFAULT FALSE`,
+      `ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS shared_info JSONB NOT NULL DEFAULT '[]'::jsonb`,
+    ];
+    for (const stmt of pgAlters) {
+      await pgPrimaryPool.query(stmt).catch(() => {});
+    }
+    return;
+  }
+
+  const ensureSqliteCol = (table, col, def) => {
+    const cols = sqliteDb.prepare(`PRAGMA table_info(${table})`).all();
+    if (!cols.some((c) => c.name === col)) {
+      sqliteDb.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+    }
+  };
+  ensureSqliteCol('users', 'username', 'TEXT');
+  ensureSqliteCol('courses', 'schedule_status', "TEXT NOT NULL DEFAULT 'Ongoing'");
+  ensureSqliteCol('courses', 'start_date', "TEXT NOT NULL DEFAULT 'Active Cohort'");
+  ensureSqliteCol('live_sessions', 'require_trainer_approval', 'INTEGER DEFAULT 1');
+  ensureSqliteCol('live_sessions', 'mute_all', 'INTEGER DEFAULT 0');
+  ensureSqliteCol('live_sessions', 'recording_active', 'INTEGER DEFAULT 0');
+  ensureSqliteCol('live_sessions', 'shared_info', "TEXT NOT NULL DEFAULT '[]'");
+  try {
+    sqliteDb.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username)) WHERE username IS NOT NULL`);
+  } catch {
+    // ignore if duplicate legacy data exists
+  }
+}
+
 export async function initDatabase(options = {}) {
   if (options.sqlitePath) {
     initSqlite(options.sqlitePath);
+    await runSchemaMigrations();
     return mode;
   }
 
@@ -351,6 +448,7 @@ export async function initDatabase(options = {}) {
   }
 
   initSqlite();
+  await runSchemaMigrations();
   return mode;
 }
 
